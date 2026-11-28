@@ -375,6 +375,10 @@ typedef struct vissprite_s
     // negative if flipped
     fixed_t		xiscale;	
 
+    // PAGER: texture step down the sprite (vanilla: abs(xiscale), the
+    // view's two scales being the same there)
+    fixed_t		yiscale;
+
     fixed_t		texturemid;
     int			patch;
 

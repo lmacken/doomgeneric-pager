@@ -204,6 +204,17 @@ void D_Display (void)
     else
     	wipe = false;
 
+    // Gameplay fills the screen; title, intermission and finale art keeps
+    // its shape between black bars. Those screens repaint themselves every
+    // frame but never touch the bars, so clear when the layout changes.
+    if (V_SetLayout(gamestate == GS_LEVEL ? V_LAYOUT_STRETCH : V_LAYOUT_ASPECT))
+    {
+		memset(I_VideoBuffer, 0, SCREENWIDTH * SCREENHEIGHT);
+		oldgamestate = -1;                      // force background redraw
+		borderdrawcount = 3;
+		redrawsbar = true;
+    }
+
     if (gamestate == GS_LEVEL && gametic)
     	HU_Erase();
     
@@ -215,12 +226,12 @@ void D_Display (void)
 			break;
 		if (automapactive)
 			AM_Drawer ();
-		if (wipe || (viewheight != 200 && fullscreen) )
+		if (wipe || (viewheight != SCREENHEIGHT && fullscreen) )
 			redrawsbar = true;
 		if (inhelpscreensstate && !inhelpscreens)
 			redrawsbar = true;              // just put away the help screen
-		ST_Drawer (viewheight == 200, redrawsbar );
-		fullscreen = viewheight == 200;
+		ST_Drawer (viewheight == SCREENHEIGHT, redrawsbar );
+		fullscreen = viewheight == SCREENHEIGHT;
 		break;
 
       case GS_INTERMISSION:
@@ -258,7 +269,7 @@ void D_Display (void)
     }
 
     // see if the border needs to be updated to the screen
-    if (gamestate == GS_LEVEL && !automapactive && scaledviewwidth != 320)
+    if (gamestate == GS_LEVEL && !automapactive && scaledviewwidth != SCREENWIDTH)
     {
 		if (menuactive || menuactivestate || !viewactivestate)
 			borderdrawcount = 3;
@@ -284,11 +295,13 @@ void D_Display (void)
     // draw pause pic
     if (paused)
     {
+		// patches are placed in ORIG coordinates; the view window is
+		// in buffer pixels
 		if (automapactive)
 			y = 4;
 		else
-			y = viewwindowy+4;
-		V_DrawPatchDirect(viewwindowx + (scaledviewwidth - 68) / 2, y,
+			y = viewwindowy * ORIGHEIGHT / SCREENHEIGHT + 4;
+		V_DrawPatchDirect((viewwindowx + scaledviewwidth / 2) * ORIGWIDTH / SCREENWIDTH - 68 / 2, y,
 							  W_CacheLumpName (DEH_String("M_PAUSE"), PU_CACHE));
     }
 

@@ -42,7 +42,9 @@ extern int		centery;
 
 extern fixed_t		centerxfrac;
 extern fixed_t		centeryfrac;
-extern fixed_t		projection;
+extern fixed_t		projection;	// vertical; see r_main.c
+extern fixed_t		projectionx;	// horizontal
+extern int		fieldofview;
 
 extern int		validcount;
 
@@ -61,7 +63,9 @@ extern int		loopcount;
 #define LIGHTLEVELS	        16
 #define LIGHTSEGSHIFT	         4
 
-#define MAXLIGHTSCALE		48
+// 48 steps at DOOM's 200 rows; scales grow with the buffer height, so the
+// table has to as well to reach the same brightness up close.
+#define MAXLIGHTSCALE		((48*SCREENHEIGHT + ORIGHEIGHT-1) / ORIGHEIGHT)
 #define LIGHTSCALESHIFT		12
 #define MAXLIGHTZ	       128
 #define LIGHTZSHIFT		20

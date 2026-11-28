@@ -32,8 +32,22 @@ endif
 #
 # Keep internal resolution at 320x200 - potato mode uses pixel doubling
 CFLAGS+=-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200
-# Widen FOV to compensate for aspect ratio stretch
-CFLAGS+=-DFIELDOFVIEW=2765
+# (There used to be a -DFIELDOFVIEW=2765 here "to widen the FOV". It never
+# did anything: r_main.c defined FIELDOFVIEW itself, so the game always ran
+# at 90 degrees. The field of view is now the runtime option -fov.)
+
+# =============================================================================
+# NATIVE RESOLUTION
+# =============================================================================
+# HIRES=1 : the game draws into a 480x222 buffer - the Pager panel's own
+#           size - instead of 320x200 stretched 1.5 x 1.11 at blit time.
+#           The 3D view gets one rendered sample per panel pixel; status bar,
+#           menus and other 2D art are scaled as they are drawn and look as
+#           before. See PAGER_HIRES in i_video.h.
+ifdef HIRES
+CFLAGS+=-DPAGER_HIRES
+$(info Building HIRES: native 480x222 rendering)
+endif
 
 ifdef POTATO_MODE
 ifeq ($(POTATO_MODE),2)

@@ -28,6 +28,9 @@
 // Visplane related.
 extern  short*		lastopening;
 
+// entries still free in the openings buffer this frame
+int R_OpeningsLeft (void);
+
 
 typedef void (*planefunction_t) (int top, int bottom);
 

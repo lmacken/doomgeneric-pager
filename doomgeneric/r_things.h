@@ -39,8 +39,10 @@ extern short*		mceilingclip;
 extern fixed_t		spryscale;
 extern fixed_t		sprtopscreen;
 
-extern fixed_t		pspritescale;
+extern fixed_t		pspritescale;	// view columns per weapon-art pixel
 extern fixed_t		pspriteiscale;
+extern fixed_t		pspriteyscale;	// view rows per weapon-art pixel
+extern fixed_t		pspriteyiscale;	// and its inverse; the sky's step too
 
 
 void R_DrawMaskedColumn (column_t* column);

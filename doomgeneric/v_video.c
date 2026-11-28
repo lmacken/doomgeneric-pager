@@ -65,6 +65,164 @@ int dirtybox[4];
 static vpatchclipfunc_t patchclip_callback = NULL;
 
 //
+// 2D LAYOUT
+//
+// All 2D art is positioned in ORIGWIDTH x ORIGHEIGHT (320x200) coordinates.
+// v_xmap[x] / v_ymap[y] give the first buffer column / row that ORIG column
+// x / row y covers; entry [ORIGWIDTH] / [ORIGHEIGHT] is one past the end.
+// ORIG column x therefore fills buffer columns v_xmap[x] .. v_xmap[x+1]-1,
+// which is exactly what nearest-neighbour scaling of a finished 320x200
+// frame would produce - so 2D screens look the same as they did when the
+// whole frame was scaled at blit time, and adjacent patches never leave
+// seams.
+//
+// When the buffer is 320x200 both tables are the identity.
+//
+
+short v_xmap[ORIGWIDTH + 1];
+short v_ymap[ORIGHEIGHT + 1];
+
+static v_layout_t v_layout = (v_layout_t) -1;
+
+static void V_BuildMap(short *map, int n, int offset, int size)
+{
+    int i;
+
+    for (i = 0; i <= n; i++)
+        map[i] = offset + (i * size + n - 1) / n;
+}
+
+// Returns true if the layout changed (the caller then owns clearing
+// whatever the old layout left in the buffer).
+
+boolean V_SetLayout(v_layout_t layout)
+{
+    int w = SCREENWIDTH;
+
+    if (layout == v_layout)
+        return false;
+
+    if (layout == V_LAYOUT_ASPECT)
+    {
+        // 320x200 art shown with square pixels at full height: on the
+        // 480x222 buffer that is 355 columns, centred between black bars.
+        w = SCREENHEIGHT * ORIGWIDTH / ORIGHEIGHT;
+
+        if (w > SCREENWIDTH)
+            w = SCREENWIDTH;
+    }
+
+    V_BuildMap(v_xmap, ORIGWIDTH, (SCREENWIDTH - w) / 2, w);
+    V_BuildMap(v_ymap, ORIGHEIGHT, 0, SCREENHEIGHT);
+    v_layout = layout;
+
+    return true;
+}
+
+// Draw one run of patch pixels. x, y are ORIG coordinates and must already
+// be clipped to the ORIG screen.
+
+static inline void V_DrawPost(int x, int y, const byte *source, int count)
+{
+    const short *ym = &v_ymap[y];
+    int dx = v_xmap[x];
+    int dx1 = v_xmap[x + 1];
+    int i, n;
+    byte *dest;
+    byte c;
+
+    for ( ; dx < dx1; dx++)
+    {
+        dest = dest_screen + ym[0] * SCREENWIDTH + dx;
+
+        for (i = 0; i < count; i++)
+        {
+            c = source[i];
+
+            for (n = ym[i + 1] - ym[i]; n > 0; n--)
+            {
+                *dest = c;
+                dest += SCREENWIDTH;
+            }
+        }
+    }
+}
+
+// Draw one column of a patch at ORIG column x (top of the patch at ORIG
+// row y), clipped to the ORIG screen.
+
+void V_DrawPatchColumn(int x, int y, patch_t *patch, int col)
+{
+    column_t *column;
+
+    if (x < 0 || x >= ORIGWIDTH || col < 0 || col >= SHORT(patch->width))
+        return;
+
+    column = (column_t *)((byte *)patch + LONG(patch->columnofs[col]));
+
+    // step through the posts in a column
+    while (column->topdelta != 0xff)
+    {
+        int draw_y = y + column->topdelta;
+        int draw_count = column->length;
+        byte *source = (byte *)column + 3;
+
+        // Clip top
+        if (draw_y < 0)
+        {
+            source -= draw_y;
+            draw_count += draw_y;
+            draw_y = 0;
+        }
+
+        // Clip bottom
+        if (draw_y + draw_count > ORIGHEIGHT)
+        {
+            draw_count = ORIGHEIGHT - draw_y;
+        }
+
+        if (draw_count > 0)
+        {
+            V_DrawPost(x, draw_y, source, draw_count);
+        }
+
+        column = (column_t *)((byte *)column + column->length + 4);
+    }
+}
+
+// Tile a 64x64 flat over ORIG rows y0 .. y1-1 of a SCREENWIDTH-pitch
+// buffer, as the 320-wide original would look once scaled by the layout.
+
+void V_FillFlat(byte *buffer, int y0, int y1, const byte *flat)
+{
+    int x, y, dx;
+    int left = v_xmap[0];
+    int width = v_xmap[ORIGWIDTH] - left;
+    byte *row;
+    byte *dest;
+    const byte *src;
+
+    for (y = y0; y < y1; y++)
+    {
+        if (v_ymap[y + 1] == v_ymap[y])
+            continue;
+
+        row = buffer + v_ymap[y] * SCREENWIDTH + left;
+        src = flat + ((y & 63) << 6);
+        dest = row;
+
+        for (x = 0; x < ORIGWIDTH; x++)
+        {
+            for (dx = v_xmap[x + 1] - v_xmap[x]; dx > 0; dx--)
+                *dest++ = src[x & 63];
+        }
+
+        for (dx = v_ymap[y] + 1; dx < v_ymap[y + 1]; dx++)
+            memcpy(buffer + dx * SCREENWIDTH + left, row, width);
+    }
+}
+
+//
 // V_MarkRect 
 // 
 void V_MarkRect(int x, int y, int width, int height) 
@@ -83,35 +241,51 @@ void V_MarkRect(int x, int y, int width, int height)
 //
 // V_CopyRect 
 // 
+// Coordinates and size are in ORIG space; source is a SCREENWIDTH-pitch
+// buffer drawn under the same layout.
+//
 void V_CopyRect(int srcx, int srcy, byte *source,
                 int width, int height,
                 int destx, int desty)
 { 
     byte *src;
     byte *dest; 
+    int w, h;
  
-#ifdef RANGECHECK 
     if (srcx < 0
-     || srcx + width > SCREENWIDTH
+     || srcx + width > ORIGWIDTH
      || srcy < 0
-     || srcy + height > SCREENHEIGHT 
+     || srcy + height > ORIGHEIGHT
      || destx < 0
-     || destx + width > SCREENWIDTH
+     || destx + width > ORIGWIDTH
      || desty < 0
-     || desty + height > SCREENHEIGHT)
+     || desty + height > ORIGHEIGHT)
     {
+#ifdef RANGECHECK
         I_Error ("Bad V_CopyRect");
-    }
+#else
+        return;
 #endif 
+    }
 
     V_MarkRect(destx, desty, width, height); 
  
-    src = source + SCREENWIDTH * srcy + srcx; 
-    dest = dest_screen + SCREENWIDTH * desty + destx; 
+    w = v_xmap[srcx + width] - v_xmap[srcx];
+    h = v_ymap[srcy + height] - v_ymap[srcy];
 
-    for ( ; height>0 ; height--) 
+    // The destination rectangle can be a pixel smaller than the source
+    // one when the two are not at the same place.
+    if (v_xmap[destx + width] - v_xmap[destx] < w)
+        w = v_xmap[destx + width] - v_xmap[destx];
+    if (v_ymap[desty + height] - v_ymap[desty] < h)
+        h = v_ymap[desty + height] - v_ymap[desty];
+
+    src = source + SCREENWIDTH * v_ymap[srcy] + v_xmap[srcx];
+    dest = dest_screen + SCREENWIDTH * v_ymap[desty] + v_xmap[destx];
+
+    for ( ; h>0 ; h--)
     { 
-        memcpy(dest, src, width); 
+        memcpy(dest, src, w);
         src += SCREENWIDTH; 
         dest += SCREENWIDTH; 
     } 
@@ -136,15 +310,12 @@ void V_SetPatchClipCallback(vpatchclipfunc_t func)
 // V_DrawPatch
 // Masks a column based masked pic to the screen. 
 //
+// x, y are ORIG coordinates; the patch is scaled through the layout.
+//
 
-void V_DrawPatch(int x, int y, patch_t *patch)
+static void V_DrawPatchGeneral(int x, int y, patch_t *patch, boolean flipped)
 {
-    int count;
     int col;
-    column_t *column;
-    byte *desttop;
-    byte *dest;
-    byte *source;
     int w;
 
     y -= SHORT(patch->topoffset);
@@ -160,65 +331,26 @@ void V_DrawPatch(int x, int y, patch_t *patch)
     w = SHORT(patch->width);
 
     // BFG Edition support: Center oversized patches horizontally
-    if (w > SCREENWIDTH) {
-        x -= (w - SCREENWIDTH) / 2;
+    if (w > ORIGWIDTH) {
+        x -= (w - ORIGWIDTH) / 2;
     }
 
-    // Set up base destination - this is where column 0 would go
-    desttop = dest_screen + y * SCREENWIDTH + x;
-
-    for (col = 0; col < w; col++, x++, desttop++)
+    for (col = 0; col < w; col++, x++)
     {
         // Skip columns that are off-screen left
         if (x < 0)
             continue;
         // Stop if we've gone off-screen right
-        if (x >= SCREENWIDTH)
+        if (x >= ORIGWIDTH)
             break;
 
-        column = (column_t *)((byte *)patch + LONG(patch->columnofs[col]));
-
-        // step through the posts in a column
-        while (column->topdelta != 0xff)
-        {
-            int post_y = y + column->topdelta;
-            int post_length = column->length;
-            int draw_y = post_y;
-            int draw_count = post_length;
-            int src_skip = 0;
-
-            source = (byte *)column + 3;
-
-            // Clip top
-            if (draw_y < 0)
-            {
-                src_skip = -draw_y;
-                draw_count -= src_skip;
-                draw_y = 0;
-            }
-
-            // Clip bottom
-            if (draw_y + draw_count > SCREENHEIGHT)
-            {
-                draw_count = SCREENHEIGHT - draw_y;
-            }
-
-            // Draw if anything visible
-            if (draw_count > 0)
-            {
-                source += src_skip;
-                dest = dest_screen + draw_y * SCREENWIDTH + x;
-                count = draw_count;
-
-                while (count--)
-                {
-                    *dest = *source++;
-                    dest += SCREENWIDTH;
-                }
-            }
-            column = (column_t *)((byte *)column + column->length + 4);
-        }
+        V_DrawPatchColumn(x, y, patch, flipped ? w - 1 - col : col);
     }
+}
+
+void V_DrawPatch(int x, int y, patch_t *patch)
+{
+    V_DrawPatchGeneral(x, y, patch, false);
 }
 
 //
@@ -229,86 +361,7 @@ void V_DrawPatch(int x, int y, patch_t *patch)
 
 void V_DrawPatchFlipped(int x, int y, patch_t *patch)
 {
-    int count;
-    int col;
-    column_t *column;
-    byte *desttop;
-    byte *dest;
-    byte *source;
-    int w;
-
-    y -= SHORT(patch->topoffset);
-    x -= SHORT(patch->leftoffset);
-
-    // haleyjd 08/28/10: Strife needs silent error checking here.
-    if(patchclip_callback)
-    {
-        if(!patchclip_callback(patch, x, y))
-            return;
-    }
-
-    w = SHORT(patch->width);
-
-    // BFG Edition support: Center oversized patches horizontally
-    if (w > SCREENWIDTH) {
-        x -= (w - SCREENWIDTH) / 2;
-    }
-
-    // Set up base destination
-    desttop = dest_screen + y * SCREENWIDTH + x;
-
-    for (col = 0; col < w; col++, x++, desttop++)
-    {
-        // Skip columns that are off-screen left
-        if (x < 0)
-            continue;
-        // Stop if we've gone off-screen right
-        if (x >= SCREENWIDTH)
-            break;
-
-        column = (column_t *)((byte *)patch + LONG(patch->columnofs[w-1-col]));
-
-        // step through the posts in a column
-        while (column->topdelta != 0xff)
-        {
-            int post_y = y + column->topdelta;
-            int post_length = column->length;
-            int draw_y = post_y;
-            int draw_count = post_length;
-            int src_skip = 0;
-
-            source = (byte *)column + 3;
-
-            // Clip top
-            if (draw_y < 0)
-            {
-                src_skip = -draw_y;
-                draw_count -= src_skip;
-                draw_y = 0;
-            }
-
-            // Clip bottom
-            if (draw_y + draw_count > SCREENHEIGHT)
-            {
-                draw_count = SCREENHEIGHT - draw_y;
-            }
-
-            // Draw if anything visible
-            if (draw_count > 0)
-            {
-                source += src_skip;
-                dest = dest_screen + draw_y * SCREENWIDTH + x;
-                count = draw_count;
-
-                while (count--)
-                {
-                    *dest = *source++;
-                    dest += SCREENWIDTH;
-                }
-            }
-            column = (column_t *)((byte *)column + column->length + 4);
-        }
-    }
+    V_DrawPatchGeneral(x, y, patch, true);
 }
 
 
@@ -551,6 +604,7 @@ void V_LoadXlaTable(void)
 //
 // V_DrawBlock
 // Draw a linear block of pixels into the view buffer.
+// Unlike the patch functions this takes buffer (not ORIG) coordinates.
 //
 
 void V_DrawBlock(int x, int y, int width, int height, byte *src) 
@@ -649,9 +703,10 @@ void V_DrawRawScreen(byte *raw)
 // 
 void V_Init (void) 
 { 
-    // no-op!
     // There used to be separate screens that could be drawn to; these are
     // now handled in the upper layers.
+
+    V_SetLayout(V_LAYOUT_STRETCH);
 }
 
 // Set the buffer that the code draws to.

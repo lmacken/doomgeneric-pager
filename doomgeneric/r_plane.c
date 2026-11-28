@@ -84,9 +84,18 @@ visplane_t*		floorplane;
 visplane_t*		ceilingplane;
 
 // ?
-#define MAXOPENINGS	SCREENWIDTH*64
+// vanilla: SCREENWIDTH*64, and nothing checks it outside RANGECHECK builds.
+// A wider field of view puts more wall segments on screen, each of which
+// can take three entries per column, so give it more room and let
+// R_StoreWallRange ask before it writes (R_OpeningsLeft).
+#define MAXOPENINGS	(SCREENWIDTH*128)
 short			openings[MAXOPENINGS];
 short*			lastopening;
+
+int R_OpeningsLeft (void)
+{
+    return MAXOPENINGS - (lastopening - openings);
+}
 
 
 //
@@ -231,9 +240,11 @@ void R_ClearPlanes (void)
     // left to right mapping
     angle = (viewangle-ANG90)>>ANGLETOFINESHIFT;
 	
-    // scale will be unit scale at SCREENWIDTH/2 distance
-    basexscale = FixedDiv (finecosine[angle],centerxfrac);
-    baseyscale = -FixedDiv (finesine[angle],centerxfrac);
+    // step across a span: one view column at unit distance is
+    // 1/projectionx map units (vanilla: centerxfrac, the same thing at
+    // its fixed 90 degree field of view)
+    basexscale = FixedDiv (finecosine[angle],projectionx);
+    baseyscale = -FixedDiv (finesine[angle],projectionx);
 }
 
 
@@ -532,7 +543,7 @@ void R_DrawPlanes (void)
 	// sky flat
 	if (pl->picnum == skyflatnum)
 	{
-	    dc_iscale = pspriteiscale>>detailshift;
+	    dc_iscale = pspriteyiscale;
 	    
 	    // Sky is allways drawn full bright,
 	    //  i.e. colormaps[0] is used.

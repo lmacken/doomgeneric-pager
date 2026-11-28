@@ -199,7 +199,8 @@ static int 	leveljuststarted = 1; 	// kluge until AM_LevelInit() is called
 
 boolean    	automapactive = false;
 static int 	finit_width = SCREENWIDTH;
-static int 	finit_height = SCREENHEIGHT - 32;
+// the automap is drawn straight into the buffer, above the status bar
+static int 	finit_height = STRETCH_Y(ORIGHEIGHT - 32);
 
 // location of window on screen
 static int 	f_x;
@@ -1323,7 +1324,9 @@ void AM_drawMarks(void)
 	    fx = CXMTOF(markpoints[i].x);
 	    fy = CYMTOF(markpoints[i].y);
 	    if (fx >= f_x && fx <= f_w - w && fy >= f_y && fy <= f_h - h)
-		V_DrawPatch(fx, fy, marknums[i]);
+		// fx, fy are buffer coordinates; patches take ORIG ones
+		V_DrawPatch(fx * ORIGWIDTH / SCREENWIDTH,
+			    fy * ORIGHEIGHT / SCREENHEIGHT, marknums[i]);
 	}
     }
 
@@ -1331,7 +1334,10 @@ void AM_drawMarks(void)
 
 void AM_drawCrosshair(int color)
 {
-    fb[(f_w*(f_h+1))/2] = color; // single point for now
+    // single point for now. (Vanilla's (f_w*(f_h+1))/2 is only the
+    // centre when f_h is even; the native build's map is 187 rows high
+    // and the point landed on the left edge.)
+    fb[f_w*(f_h/2) + f_w/2] = color;
 
 }
 

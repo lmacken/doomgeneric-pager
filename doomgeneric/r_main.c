@@ -80,8 +80,21 @@ static void R_UpdateFractionalTic (void)
 
 
 
-// Fineangles in the SCREENWIDTH wide window.
-#define FIELDOFVIEW		2048	
+// Fineangles in the view window's width: the horizontal field of view.
+// 2048 is DOOM's 90 degrees. Set with -fov <degrees>.
+//
+// DOOM's art assumes a frame whose pixels are 1.2 times taller than wide
+// (320x200 on a 4:3 monitor). Stretching 320x200 over the Pager's 480x222
+// instead makes everything about 1.6 times too wide. A buffer that IS the
+// panel can be drawn in the right proportions: keep the vertical field of
+// view and widen the horizontal one until the two scales are 1.2 apart
+// (R_AspectFOV). On the Pager that is about 117 degrees - the same thing
+// widescreen source ports do. The stretched 320x200 build keeps 90.
+#define FOV_DEFAULT		2048
+#define FOV_MIN_DEGREES		60
+#define FOV_MAX_DEGREES		125	// viewangletox clips beyond atan(2)
+
+int			fieldofview = FOV_DEFAULT;
 
 
 
@@ -99,7 +112,21 @@ int			centery;
 
 fixed_t			centerxfrac;
 fixed_t			centeryfrac;
+
+// PAGER: the two axes of the view are scaled independently.
+//
+// projection is the VERTICAL scale (view rows per map unit at distance 1,
+// before detailshift): wall, sprite and plane heights, and every "scale"
+// the renderer sorts or lights by. projectionx is the HORIZONTAL one (view
+// columns): where things land across the screen. Vanilla has a single
+// value because its 320x200 frame is stretched to shape by the display;
+// here the buffer is the panel, so the shape has to be drawn in.
+//
+// The vertical scale is always what a 320x200 frame stretched to the full
+// buffer height would give, so the vertical field of view is DOOM's. The
+// horizontal one follows fieldofview.
 fixed_t			projection;
+fixed_t			projectionx;
 
 // just for profiling purposes
 int			framecount;	
@@ -590,9 +617,18 @@ void R_InitTextureMapping (void)
     //  after the view angle.
     //
     // Calc focallength
-    //  so FIELDOFVIEW angles covers SCREENWIDTH.
+    //  so fieldofview angles covers the view width.
     focallength = FixedDiv (centerxfrac,
-			    finetangent[FINEANGLES/4+FIELDOFVIEW/2] );
+			    finetangent[FINEANGLES/4+fieldofview/2] );
+
+    // Sprites and flats use a focal length a hair longer than the wall
+    // columns do: vanilla has centerxfrac for them and, for walls,
+    // focallength, which the tangent table's half-step offset makes 0.08%
+    // shorter. Keep exactly that relationship at any field of view. At
+    // DOOM's 90 degrees this is centerxfrac itself.
+    projectionx = (fixed_t) ((int64_t) centerxfrac
+                             * finetangent[FINEANGLES/4+FOV_DEFAULT/2]
+                             / finetangent[FINEANGLES/4+fieldofview/2]);
 	
     for (i=0 ; i<FINEANGLES/2 ; i++)
     {
@@ -663,7 +699,7 @@ void R_InitLightTables (void)
 	startmap = ((LIGHTLEVELS-1-i)*2)*NUMCOLORMAPS/LIGHTLEVELS;
 	for (j=0 ; j<MAXLIGHTZ ; j++)
 	{
-	    scale = FixedDiv ((SCREENWIDTH/2*FRACUNIT), (j+1)<<LIGHTZSHIFT);
+	    scale = FixedDiv ((ORIGWIDTH/2*FRACUNIT), (j+1)<<LIGHTZSHIFT);
 	    scale >>= LIGHTSCALESHIFT;
 	    level = startmap - scale/DISTMAP;
 	    
@@ -709,32 +745,47 @@ void R_ExecuteSetViewSize (void)
 {
     fixed_t	cosadj;
     fixed_t	dy;
+    fixed_t	fyreal;
     int		i;
     int		j;
     int		level;
     int		startmap; 	
+    int		origw;
+    int		origh;
 
     setsizeneeded = false;
 
+    // The view window as the screen-size setting defines it, in 320x200
+    // units. R_InitBuffer turns it into buffer pixels: viewwindowx/y,
+    // scaledviewwidth and viewheight.
     if (setblocks == 11)
     {
-	scaledviewwidth = SCREENWIDTH;
-	viewheight = SCREENHEIGHT;
+	origw = ORIGWIDTH;
+	origh = ORIGHEIGHT;
     }
     else
     {
-	scaledviewwidth = setblocks*32;
-	viewheight = (setblocks*168/10)&~7;
+	origw = setblocks*32;
+	origh = (setblocks*168/10)&~7;
     }
     
     detailshift = setdetail;
+
+    R_InitBuffer (origw, origh);
+
     viewwidth = scaledviewwidth>>detailshift;
 	
     centery = viewheight/2;
     centerx = viewwidth/2;
     centerxfrac = centerx<<FRACBITS;
     centeryfrac = centery<<FRACBITS;
-    projection = centerxfrac;
+
+    // Vanilla: projection = centerxfrac, i.e. half the view width in
+    // 320-wide units, and the 200 rows are then stretched to fill the
+    // screen. Fold that stretch in. (Exactly centerxfrac at 320x200.)
+    projection = (fixed_t) ((int64_t) centerxfrac * (ORIGWIDTH * SCREENHEIGHT)
+                            / (SCREENWIDTH * ORIGHEIGHT));
+    fyreal = projection<<detailshift;
 
     if (!detailshift)
     {
@@ -751,13 +802,17 @@ void R_ExecuteSetViewSize (void)
 	spanfunc = R_DrawSpanLow;
     }
 
-    R_InitBuffer (scaledviewwidth, viewheight);
-	
+    // sets projectionx
     R_InitTextureMapping ();
     
-    // psprite scales
-    pspritescale = FRACUNIT*viewwidth/SCREENWIDTH;
-    pspriteiscale = FRACUNIT*SCREENWIDTH/viewwidth;
+    // psprite scales. The weapon is art drawn for a 320-wide view whose
+    // half-width is the projection distance: horizontally it follows the
+    // horizontal projection, vertically the vertical one, so it keeps the
+    // world's proportions.
+    pspritescale = FixedDiv (projectionx, (ORIGWIDTH/2)<<FRACBITS);
+    pspriteiscale = FixedDiv ((ORIGWIDTH/2)<<FRACBITS, projectionx);
+    pspriteyscale = FixedDiv (fyreal, (ORIGWIDTH/2)<<FRACBITS);
+    pspriteyiscale = FixedDiv ((ORIGWIDTH/2)<<FRACBITS, fyreal);
     
     // thing clipping
     for (i=0 ; i<viewwidth ; i++)
@@ -768,7 +823,7 @@ void R_ExecuteSetViewSize (void)
     {
 	dy = ((i-viewheight/2)<<FRACBITS)+FRACUNIT/2;
 	dy = abs(dy);
-	yslope[i] = FixedDiv ( (viewwidth<<detailshift)/2*FRACUNIT, dy);
+	yslope[i] = FixedDiv (fyreal, dy);
     }
 	
     for (i=0 ; i<viewwidth ; i++)
@@ -779,12 +834,23 @@ void R_ExecuteSetViewSize (void)
     
     // Calculate the light levels to use
     //  for each level / scale combination.
+    // Scales are in view rows; light falls off as it would at the scale
+    // a full-size 320-wide view (projection 160) gives the same distance.
     for (i=0 ; i< LIGHTLEVELS ; i++)
     {
 	startmap = ((LIGHTLEVELS-1-i)*2)*NUMCOLORMAPS/LIGHTLEVELS;
 	for (j=0 ; j<MAXLIGHTSCALE ; j++)
 	{
+#if SCREENHEIGHT == ORIGHEIGHT
+	    // vanilla
 	    level = startmap - j*SCREENWIDTH/(viewwidth<<detailshift)/DISTMAP;
+#else
+	    // (rounded: j is already a truncated scale, and truncating
+	    // twice would shade the whole view slightly dark)
+	    level = startmap
+	        - (int) (((int64_t) j * ((ORIGWIDTH/2)<<FRACBITS) + fyreal/2)
+	                 / fyreal)/DISTMAP;
+#endif
 	    
 	    if (level < 0)
 		level = 0;
@@ -805,9 +871,67 @@ void R_ExecuteSetViewSize (void)
 
 
 
+//
+// R_AspectFOV
+// The field of view at which a full-size view has DOOM's proportions on
+// square buffer pixels: horizontal scale = vertical scale / 1.2.
+//
+// tan(fov/2) = (SCREENWIDTH/2) / (vertical scale / 1.2), with the vertical
+// scale (ORIGWIDTH/2) * SCREENHEIGHT / ORIGHEIGHT as in R_ExecuteSetViewSize.
+//
+int R_AspectFOV (void)
+{
+    fixed_t	t;
+    int		i;
+
+    t = (fixed_t) ((int64_t) FRACUNIT * SCREENWIDTH * 6 * ORIGHEIGHT
+                   / (5 * ORIGWIDTH * SCREENHEIGHT));
+
+    for (i = 0 ; i < FINEANGLES/4 - 1 ; i++)
+	if (finetangent[FINEANGLES/4 + i] >= t)
+	    break;
+
+    i *= 2;
+
+    if (i > FOV_MAX_DEGREES * FINEANGLES / 360)
+	i = FOV_MAX_DEGREES * FINEANGLES / 360;
+
+    return i & ~1;
+}
+
 void R_Init (void)
 {
+    int		p;
+
     R_InitInterpolation ();
+
+#ifdef PAGER_HIRES
+    fieldofview = R_AspectFOV ();
+#endif
+
+    //!
+    // @arg <degrees>
+    //
+    // Horizontal field of view. 90 is DOOM's; wider shows more to the
+    // sides and makes everything proportionally narrower.
+    //
+    p = M_CheckParmWithArgs ("-fov", 1);
+
+    if (p)
+    {
+	int deg = atoi (myargv[p+1]);
+
+	if (deg < FOV_MIN_DEGREES)
+	    deg = FOV_MIN_DEGREES;
+	if (deg > FOV_MAX_DEGREES)
+	    deg = FOV_MAX_DEGREES;
+
+	// fine angles, kept even so half of it is exact
+	fieldofview = (deg * FINEANGLES / 360) & ~1;
+    }
+
+    printf ("R_Init: field of view %d degrees\n",
+            (fieldofview * 360 + FINEANGLES/2) / FINEANGLES);
 
     R_InitData ();
     printf (".");

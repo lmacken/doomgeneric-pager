@@ -61,6 +61,14 @@ int		scaledviewwidth;
 int		viewheight;
 int		viewwindowx;
 int		viewwindowy; 
+
+// The view window in ORIG (320x200) coordinates. The border art around a
+// reduced view is positioned with these; everything above is in buffer
+// pixels.
+int		origviewwindowx;
+int		origviewwindowy;
+int		origviewwidth;
+int		origviewheight;
 byte*		ylookup[MAXHEIGHT]; 
 int		columnofs[MAXWIDTH]; 
 
@@ -790,6 +798,11 @@ HOT_FUNC void R_DrawSpanLow (void)
 //  for getting the framebuffer address
 //  of a pixel to draw.
 //
+// width and height are the view window in ORIG (320x200) units, as the
+// screen-size setting defines it; the window actually drawn is that
+// rectangle mapped through the full-screen layout, so border art placed
+// in ORIG coordinates lines up with it exactly.
+//
 void
 R_InitBuffer
 ( int		width,
@@ -800,20 +813,26 @@ R_InitBuffer
     // Handle resize,
     //  e.g. smaller view windows
     //  with border and/or status bar.
-    viewwindowx = (SCREENWIDTH-width) >> 1; 
+    origviewwidth = width;
+    origviewheight = height;
+    origviewwindowx = (ORIGWIDTH-width) >> 1;
+
+    if (width == ORIGWIDTH)
+	origviewwindowy = 0;
+    else
+	origviewwindowy = (ORIGHEIGHT-SBARHEIGHT-height) >> 1;
+
+    viewwindowx = STRETCH_X(origviewwindowx);
+    viewwindowy = STRETCH_Y(origviewwindowy);
+    scaledviewwidth = STRETCH_X(origviewwindowx + width) - viewwindowx;
+    viewheight = STRETCH_Y(origviewwindowy + height) - viewwindowy;
 
     // Column offset. For windows.
-    for (i=0 ; i<width ; i++) 
+    for (i=0 ; i<scaledviewwidth ; i++)
 	columnofs[i] = viewwindowx + i;
 
-    // Samw with base row offset.
-    if (width == SCREENWIDTH) 
-	viewwindowy = 0; 
-    else 
-	viewwindowy = (SCREENHEIGHT-SBARHEIGHT-height) >> 1; 
-
     // Preclaculate all row offsets.
-    for (i=0 ; i<height ; i++) 
+    for (i=0 ; i<viewheight ; i++)
 	ylookup[i] = I_VideoBuffer + (i+viewwindowy)*SCREENWIDTH; 
 } 
  
@@ -829,7 +848,6 @@ R_InitBuffer
 void R_FillBackScreen (void) 
 { 
     byte*	src;
-    byte*	dest; 
     int		x;
     int		y; 
     patch_t*	patch;
@@ -860,7 +878,7 @@ void R_FillBackScreen (void)
 	
     if (background_buffer == NULL)
     {
-        background_buffer = Z_Malloc(SCREENWIDTH * (SCREENHEIGHT - SBARHEIGHT),
+        background_buffer = Z_Malloc(SCREENWIDTH * SCREENHEIGHT,
                                      PU_STATIC, NULL);
     }
 
@@ -870,22 +888,8 @@ void R_FillBackScreen (void)
 	name = name1;
     
     src = W_CacheLumpName(name, PU_CACHE); 
-    dest = background_buffer;
-	 
-    for (y=0 ; y<SCREENHEIGHT-SBARHEIGHT ; y++) 
-    { 
-	for (x=0 ; x<SCREENWIDTH/64 ; x++) 
-	{ 
-	    memcpy (dest, src+((y&63)<<6), 64); 
-	    dest += 64; 
-	} 
 
-	if (SCREENWIDTH&63) 
-	{ 
-	    memcpy (dest, src+((y&63)<<6), SCREENWIDTH&63); 
-	    dest += (SCREENWIDTH&63); 
-	} 
-    } 
+    V_FillFlat(background_buffer, 0, ORIGHEIGHT-SBARHEIGHT, src);
      
     // Draw screen and bezel; this is done to a separate screen buffer.
 
@@ -893,36 +897,36 @@ void R_FillBackScreen (void)
 
     patch = W_CacheLumpName(DEH_String("brdr_t"),PU_CACHE);
 
-    for (x=0 ; x<scaledviewwidth ; x+=8)
-	V_DrawPatch(viewwindowx+x, viewwindowy-8, patch);
+    for (x=0 ; x<origviewwidth ; x+=8)
+	V_DrawPatch(origviewwindowx+x, origviewwindowy-8, patch);
     patch = W_CacheLumpName(DEH_String("brdr_b"),PU_CACHE);
 
-    for (x=0 ; x<scaledviewwidth ; x+=8)
-	V_DrawPatch(viewwindowx+x, viewwindowy+viewheight, patch);
+    for (x=0 ; x<origviewwidth ; x+=8)
+	V_DrawPatch(origviewwindowx+x, origviewwindowy+origviewheight, patch);
     patch = W_CacheLumpName(DEH_String("brdr_l"),PU_CACHE);
 
-    for (y=0 ; y<viewheight ; y+=8)
-	V_DrawPatch(viewwindowx-8, viewwindowy+y, patch);
+    for (y=0 ; y<origviewheight ; y+=8)
+	V_DrawPatch(origviewwindowx-8, origviewwindowy+y, patch);
     patch = W_CacheLumpName(DEH_String("brdr_r"),PU_CACHE);
 
-    for (y=0 ; y<viewheight ; y+=8)
-	V_DrawPatch(viewwindowx+scaledviewwidth, viewwindowy+y, patch);
+    for (y=0 ; y<origviewheight ; y+=8)
+	V_DrawPatch(origviewwindowx+origviewwidth, origviewwindowy+y, patch);
 
     // Draw beveled edge. 
-    V_DrawPatch(viewwindowx-8,
-                viewwindowy-8,
+    V_DrawPatch(origviewwindowx-8,
+                origviewwindowy-8,
                 W_CacheLumpName(DEH_String("brdr_tl"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx+scaledviewwidth,
-                viewwindowy-8,
+    V_DrawPatch(origviewwindowx+origviewwidth,
+                origviewwindowy-8,
                 W_CacheLumpName(DEH_String("brdr_tr"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx-8,
-                viewwindowy+viewheight,
+    V_DrawPatch(origviewwindowx-8,
+                origviewwindowy+origviewheight,
                 W_CacheLumpName(DEH_String("brdr_bl"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx+scaledviewwidth,
-                viewwindowy+viewheight,
+    V_DrawPatch(origviewwindowx+origviewwidth,
+                origviewwindowy+origviewheight,
                 W_CacheLumpName(DEH_String("brdr_br"),PU_CACHE));
 
     V_RestoreBuffer();
@@ -957,36 +961,33 @@ R_VideoErase
 //
 void R_DrawViewBorder (void) 
 { 
-    int		top;
-    int		side;
-    int		ofs;
-    int		i; 
+    int		y;
+    int		bottom;
+    int		right;
+    int		sbar;
  
     if (scaledviewwidth == SCREENWIDTH) 
 	return; 
   
-    top = ((SCREENHEIGHT-SBARHEIGHT)-viewheight)/2; 
-    side = (SCREENWIDTH-scaledviewwidth)/2; 
+    bottom = viewwindowy + viewheight;
+    right = viewwindowx + scaledviewwidth;
+    sbar = STRETCH_Y(ORIGHEIGHT-SBARHEIGHT);
  
-    // copy top and one line of left side 
-    R_VideoErase (0, top*SCREENWIDTH+side); 
+    // above the view
+    R_VideoErase (0, viewwindowy*SCREENWIDTH);
  
-    // copy one line of right side and bottom 
-    ofs = (viewheight+top)*SCREENWIDTH-side; 
-    R_VideoErase (ofs, top*SCREENWIDTH+side); 
- 
-    // copy sides using wraparound 
-    ofs = top*SCREENWIDTH + SCREENWIDTH-side; 
-    side <<= 1;
-    
-    for (i=1 ; i<viewheight ; i++) 
+    // left and right of it
+    for (y=viewwindowy ; y<bottom ; y++)
     { 
-	R_VideoErase (ofs, side); 
-	ofs += SCREENWIDTH; 
+	R_VideoErase (y*SCREENWIDTH, viewwindowx);
+	R_VideoErase (y*SCREENWIDTH+right, SCREENWIDTH-right);
     } 
 
+    // below it, down to the status bar
+    R_VideoErase (bottom*SCREENWIDTH, (sbar-bottom)*SCREENWIDTH);
+
     // ? 
-    V_MarkRect (0,0,SCREENWIDTH, SCREENHEIGHT-SBARHEIGHT); 
+    V_MarkRect (0,0,ORIGWIDTH, ORIGHEIGHT-SBARHEIGHT);
 } 
  
  

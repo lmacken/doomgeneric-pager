@@ -56,7 +56,15 @@
 #include <CoreFoundation/CFUserNotification.h>
 #endif
 
+#ifdef PAGER_HIRES
+// The native-resolution build keeps its screen-sized buffers in the zone
+// (frame, status bar backing, two more during a screen wipe) and they are
+// 1.7 times the size, about 0.4 MiB in all. Give the zone that and some
+// more, so levels have at least the room they had at 320x200.
+#define DEFAULT_RAM 8 /* MiB */
+#else
 #define DEFAULT_RAM 6 /* MiB */
+#endif
 #define MIN_RAM     6  /* MiB */
 
 

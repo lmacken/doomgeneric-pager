@@ -67,6 +67,8 @@ typedef struct
 //
 fixed_t		pspritescale;
 fixed_t		pspriteiscale;
+fixed_t		pspriteyscale;
+fixed_t		pspriteyiscale;
 
 lighttable_t**	spritelights;
 
@@ -418,7 +420,9 @@ R_DrawVisSprite
 	    ( (vis->mobjflags & MF_TRANSLATION) >> (MF_TRANSSHIFT-8) );
     }
 	
-    dc_iscale = abs(vis->xiscale)>>detailshift;
+    // vis->xiscale steps across the sprite, vis->yiscale down it. The two
+    // differ unless the view's pixels are square in DOOM's terms.
+    dc_iscale = vis->yiscale;
     dc_texturemid = vis->texturemid;
     frac = vis->startfrac;
     spryscale = vis->scale;
@@ -458,6 +462,7 @@ void R_ProjectSprite (mobj_t* thing)
     fixed_t		tz;
 
     fixed_t		xscale;
+    fixed_t		yscale;
     
     int			x1;
     int			x2;
@@ -510,7 +515,8 @@ void R_ProjectSprite (mobj_t* thing)
     if (tz < MINZ)
 	return;
     
-    xscale = FixedDiv(projection, tz);
+    xscale = FixedDiv(projectionx, tz);
+    yscale = FixedDiv(projection, tz);
 	
     gxt = -FixedMul(tr_x,viewsin); 
     gyt = FixedMul(tr_y,viewcos); 
@@ -567,7 +573,8 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;
-    vis->scale = xscale<<detailshift;
+    vis->scale = yscale<<detailshift;
+    vis->yiscale = FixedDiv (FRACUNIT, vis->scale);
     vis->gx = interpx;
     vis->gy = interpy;
     vis->gz = interpz;
@@ -612,7 +619,7 @@ void R_ProjectSprite (mobj_t* thing)
     else
     {
 	// diminished light
-	index = xscale>>(LIGHTSCALESHIFT-detailshift);
+	index = yscale>>(LIGHTSCALESHIFT-detailshift);
 
 	if (index >= MAXLIGHTSCALE) 
 	    index = MAXLIGHTSCALE-1;
@@ -728,7 +735,8 @@ void R_DrawPSprite (pspdef_t* psp)
     vis->texturemid = (BASEYCENTER<<FRACBITS)+FRACUNIT/2-(sy-spritetopoffset[lump]);
     vis->x1 = x1 < 0 ? 0 : x1;
     vis->x2 = x2 >= viewwidth ? viewwidth-1 : x2;	
-    vis->scale = pspritescale<<detailshift;
+    vis->scale = pspriteyscale;
+    vis->yiscale = pspriteyiscale;
     
     if (flip)
     {

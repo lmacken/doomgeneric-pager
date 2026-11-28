@@ -382,6 +382,12 @@ R_StoreWallRange
     // don't overflow and crash
     if (ds_p == &drawsegs[MAXDRAWSEGS])
 	return;		
+
+    // PAGER: likewise for the openings buffer, which vanilla overruns
+    // silently. A segment stores at most a masked-texture column list and
+    // two sprite clip lists, one entry per column each.
+    if (R_OpeningsLeft () < 3*(stop-start+1))
+	return;
 		
 #ifdef RANGECHECK
     if (start >=viewwidth || start > stop)

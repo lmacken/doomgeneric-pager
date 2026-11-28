@@ -27,11 +27,14 @@
 // Needed because we are refering to patches.
 #include "v_patch.h"
 
+// ORIGWIDTH / SCREENWIDTH
+#include "i_video.h"
+
 //
 // VIDEO
 //
 
-#define CENTERY			(SCREENHEIGHT/2)
+#define CENTERY			(ORIGHEIGHT/2)
 
 
 extern int dirtybox[4];
@@ -47,6 +50,31 @@ void V_SetPatchClipCallback(vpatchclipfunc_t func);
 
 // Allocates buffer screens, call before R_Init.
 void V_Init (void);
+
+// How ORIGWIDTH x ORIGHEIGHT 2D coordinates map onto the screen buffer.
+//
+// STRETCH fills the whole buffer (gameplay). ASPECT keeps 320x200 art at
+// its square-pixel shape, centred between black bars (title, intermission,
+// finale); it is the same as STRETCH when the buffer has no room for bars.
+
+typedef enum
+{
+    V_LAYOUT_STRETCH,
+    V_LAYOUT_ASPECT
+} v_layout_t;
+
+extern short v_xmap[ORIGWIDTH + 1];
+extern short v_ymap[ORIGHEIGHT + 1];
+
+boolean V_SetLayout(v_layout_t layout);
+
+// Draw a single column of a patch at ORIG column x, patch top at ORIG row y.
+
+void V_DrawPatchColumn(int x, int y, patch_t *patch, int col);
+
+// Tile a 64x64 flat over ORIG rows y0 .. y1-1 of a screen-sized buffer.
+
+void V_FillFlat(byte *buffer, int y0, int y1, const byte *flat);
 
 // Draw a block from the specified source screen to the screen.
 

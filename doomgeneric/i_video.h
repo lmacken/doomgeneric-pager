@@ -22,10 +22,33 @@
 
 #include "doomtype.h"
 
-// Screen width and height.
+// The coordinate space DOOM's 2D art (status bar, menus, HUD text, title
+// and intermission screens) is laid out in.
 
-#define SCREENWIDTH  320
-#define SCREENHEIGHT 200
+#define ORIGWIDTH  320
+#define ORIGHEIGHT 200
+
+// Size of the screen buffer the game draws into.
+//
+// PAGER_HIRES: the buffer is the panel's own 480x222, so the 3D view is
+// rendered at one sample per panel pixel instead of being stretched from
+// 320x200. 2D art is still positioned in ORIGWIDTH x ORIGHEIGHT coordinates
+// and scaled on the way in (see the layout tables in v_video.c).
+
+#ifdef PAGER_HIRES
+#define SCREENWIDTH  480
+#define SCREENHEIGHT 222
+#else
+#define SCREENWIDTH  ORIGWIDTH
+#define SCREENHEIGHT ORIGHEIGHT
+#endif
+
+// Where an ORIG coordinate lands in the buffer under the full-screen
+// ("stretch") layout that gameplay always uses. Usable in constant
+// expressions; identical to v_xmap/v_ymap while that layout is active.
+
+#define STRETCH_X(x) (((x) * SCREENWIDTH + ORIGWIDTH - 1) / ORIGWIDTH)
+#define STRETCH_Y(y) (((y) * SCREENHEIGHT + ORIGHEIGHT - 1) / ORIGHEIGHT)
 
 // Screen width used for "squash" scale functions
 
