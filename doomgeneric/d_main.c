@@ -1164,7 +1164,11 @@ void D_DoomMain (void)
 {
     int p;
     char file[256];
-    char demolumpname[9];
+    // static: G_DeferedPlayDemo and G_TimeDemo keep this pointer and use it
+    // again when the demo ends. In doomgeneric D_DoomMain returns to its
+    // caller instead of looping forever, so a local would be gone by then
+    // (a played-back demo used to end in "W_GetNumForName: not found").
+    static char demolumpname[9];
 #if ORIGCODE
     int numiwadlumps;
 #endif
