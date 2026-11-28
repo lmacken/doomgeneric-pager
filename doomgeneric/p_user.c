@@ -230,6 +230,28 @@ void P_PlayerThink (player_t* player)
 {
     ticcmd_t*		cmd;
     weapontype_t	newweapon;
+
+    int			i;
+
+    // PAGER: start-of-tic state for frame interpolation. Not switched on
+    // in the tic the player was spawned in: P_SpawnPlayer left interp at
+    // -1 (P_MobjThinker counts it up), and viewz, which a respawn zeroes,
+    // is only worked out further down - the frame would be drawn from the
+    // wrong height.
+    if (player->mo->interp >= 0)
+	player->mo->interp = true;
+
+    player->mo->oldx = player->mo->x;
+    player->mo->oldy = player->mo->y;
+    player->mo->oldz = player->mo->z;
+    player->mo->oldangle = player->mo->angle;
+    player->oldviewz = player->viewz;
+
+    for (i=0 ; i<NUMPSPRITES ; i++)
+    {
+	player->psprites[i].oldsx = player->psprites[i].sx;
+	player->psprites[i].oldsy = player->psprites[i].sy;
+    }
 	
     // fixme: do this in the cheat code
     if (player->cheats & CF_NOCLIP)

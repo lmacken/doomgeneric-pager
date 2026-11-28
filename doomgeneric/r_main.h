@@ -157,4 +157,25 @@ void R_Init (void);
 // Called by M_Responder.
 void R_SetViewSize (int blocks, int detail);
 
+// PAGER: frame interpolation (see r_main.c)
+extern boolean r_interpolate;
+extern boolean r_interpolate_sectors;	// doors, lifts, scrolling walls too
+
+void R_MaybeInterpolateSector (sector_t* sector);
+void R_InterpolateTextureOffsets (void);
+extern fixed_t fractionaltic;
+extern int     oldleveltime;
+void R_InitInterpolation (void);
+
+static inline fixed_t R_LerpFixed (fixed_t oldv, fixed_t newv)
+{
+    return oldv + (fixed_t) (((int64_t) (newv - oldv) * fractionaltic) >> FRACBITS);
+}
+
+// Shortest way round: the difference is taken as a signed 32-bit angle.
+static inline angle_t R_LerpAngle (angle_t oldv, angle_t newv)
+{
+    return oldv + (angle_t) (((int64_t) (int32_t) (newv - oldv) * fractionaltic) >> FRACBITS);
+}
+
 #endif

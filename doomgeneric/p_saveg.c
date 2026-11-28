@@ -1515,7 +1515,9 @@ void P_ArchiveWorld (void)
 	    
 	    si = &sides[li->sidenum[j]];
 
-	    saveg_write16(si->textureoffset >> FRACBITS);
+	    // PAGER: the tic's value. textureoffset itself may be part-way
+	    // through a texel on a scrolling wall (R_InterpolateTextureOffsets).
+	    saveg_write16(si->basetextureoffset >> FRACBITS);
 	    saveg_write16(si->rowoffset >> FRACBITS);
 	    saveg_write16(si->toptexture);
 	    saveg_write16(si->bottomtexture);
@@ -1563,6 +1565,7 @@ void P_UnArchiveWorld (void)
 		continue;
 	    si = &sides[li->sidenum[j]];
 	    si->textureoffset = saveg_read16() << FRACBITS;
+	    si->basetextureoffset = si->textureoffset;
 	    si->rowoffset = saveg_read16() << FRACBITS;
 	    si->toptexture = saveg_read16();
 	    si->bottomtexture = saveg_read16();
@@ -1652,6 +1655,13 @@ void P_UnArchiveThinkers (void)
 	    saveg_read_pad();
 	    mobj = Z_Malloc (sizeof(*mobj), PU_LEVEL, NULL);
             saveg_read_mobj_t(mobj);
+
+            // PAGER: interpolation state isn't saved
+            mobj->interp = false;
+            mobj->oldx = mobj->x;
+            mobj->oldy = mobj->y;
+            mobj->oldz = mobj->z;
+            mobj->oldangle = mobj->angle;
 
 	    mobj->target = NULL;
             mobj->tracer = NULL;

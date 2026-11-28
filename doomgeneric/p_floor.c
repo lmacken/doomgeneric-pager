@@ -20,6 +20,7 @@
 
 #include "z_zone.h"
 #include "doomdef.h"
+#include "d_loop.h"	// gametic
 #include "p_local.h"
 
 #include "s_sound.h"
@@ -49,6 +50,15 @@ T_MovePlane
 {
     boolean	flag;
     fixed_t	lastpos;
+
+    // PAGER (after Crispy Doom / [AM]): remember where the sector was
+    // before this tic moved it, for the renderer to interpolate from.
+    if (sector->oldgametic != gametic)
+    {
+	sector->oldfloorheight = sector->floorheight;
+	sector->oldceilingheight = sector->ceilingheight;
+	sector->oldgametic = gametic;
+    }
 	
     switch(floorOrCeiling)
     {

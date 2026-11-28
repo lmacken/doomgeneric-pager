@@ -1001,6 +1001,7 @@ HOT_FUNC void G_Ticker (void)
     }
 
     oldgamestate = gamestate;
+    oldleveltime = leveltime;   // PAGER: lets the renderer see "a tic ran"
     
     // do main actions
     switch (gamestate) 

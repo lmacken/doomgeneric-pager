@@ -286,6 +286,9 @@ void P_LoadSectors (int lump)
 	ss->special = SHORT(ms->special);
 	ss->tag = SHORT(ms->tag);
 	ss->thinglist = NULL;
+	ss->oldfloorheight = ss->interpfloorheight = ss->floorheight;
+	ss->oldceilingheight = ss->interpceilingheight = ss->ceilingheight;
+	ss->oldgametic = -1;
     }
 	
     W_ReleaseLumpNum(lump);
@@ -487,6 +490,7 @@ void P_LoadSideDefs (int lump)
     for (i=0 ; i<numsides ; i++, msd++, sd++)
     {
 	sd->textureoffset = SHORT(msd->textureoffset)<<FRACBITS;
+	sd->basetextureoffset = sd->textureoffset;
 	sd->rowoffset = SHORT(msd->rowoffset)<<FRACBITS;
 	sd->toptexture = R_TextureNumForName(msd->toptexture);
 	sd->bottomtexture = R_TextureNumForName(msd->bottomtexture);

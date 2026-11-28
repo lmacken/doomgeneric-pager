@@ -127,6 +127,16 @@ typedef	struct
 
     int			linecount;
     struct line_s**	lines;	// [linecount] size
+
+    // PAGER (after Crispy Doom / [AM]): heights as they were before the
+    // most recent tic that moved this sector (oldgametic), and the heights
+    // the renderer uses this frame - somewhere between the two. See
+    // R_MaybeInterpolateSector.
+    fixed_t		oldfloorheight;
+    fixed_t		oldceilingheight;
+    int			oldgametic;
+    fixed_t		interpfloorheight;
+    fixed_t		interpceilingheight;
     
 } sector_t;
 
@@ -141,6 +151,11 @@ typedef struct
 {
     // add this to the calculated texture column
     fixed_t	textureoffset;
+
+    // PAGER: textureoffset as of the last tic; textureoffset itself is
+    // nudged along between tics on scrolling walls
+    // (R_InterpolateTextureOffsets).
+    fixed_t	basetextureoffset;
     
     // add this to the calculated texture top
     fixed_t	rowoffset;

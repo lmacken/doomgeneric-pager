@@ -20,6 +20,7 @@
 #define __D_LOOP__
 
 #include "net_defs.h"
+#include "m_fixed.h"
 
 // Callback function invoked while waiting for the netgame to start.
 // The callback is invoked when new players are ready. The callback
@@ -76,6 +77,9 @@ void D_StartNetGame(net_gamesettings_t *settings,
 
 extern boolean singletics;
 extern int gametic, ticdup;
+
+// PAGER: real time past the current game state, 0..FRACUNIT of a tic
+fixed_t D_FractionalTic (void);
 
 // Receive ticcmds from network
 void D_ReceiveTic(ticcmd_t *ticcmds, boolean *players_mask);

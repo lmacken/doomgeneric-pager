@@ -1323,6 +1323,7 @@ void A_Fire (mobj_t* actor)
     actor->x = dest->x + FixedMul (24*FRACUNIT, finecosine[an]);
     actor->y = dest->y + FixedMul (24*FRACUNIT, finesine[an]);
     actor->z = dest->z;
+    actor->interp = -actor->tics;   // PAGER: Arch-vile fire is re-placed, not moved
     P_SetThingPosition (actor);
 }
 

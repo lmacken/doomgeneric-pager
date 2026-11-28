@@ -304,6 +304,45 @@ void D_ReceiveTic(ticcmd_t *ticcmds, boolean *players_mask)
 }
 
 //
+// D_FractionalTic
+//
+// PAGER: for the renderer's interpolation - how far real time has run past
+// the moment the game state stands at, as a fraction of a tic (FRACUNIT =
+// a whole one).
+//
+// The game state stands at the tic the newest ticcmd that has been RUN was
+// built in: lasttime, less any ticcmds built since and still waiting. It
+// is not enough to take the phase of the clock within the current tic:
+// between the last tic being run and the frame being drawn the clock can
+// cross into the next tic, the phase wraps to nothing, and the frame is
+// drawn almost a whole tic in the past - a visible backwards hitch. Here
+// that case gives one or more, which is clamped: the frame shows the game
+// state as it is, and the next frame carries on from there.
+//
+fixed_t D_FractionalTic (void)
+{
+    int64_t	now;		// thousandths of a tic
+    int64_t	state;
+    int		time_ms;
+
+    time_ms = I_GetTimeMS();
+
+    if (new_sync)
+        time_ms += (offsetms / FRACUNIT);
+
+    now = (int64_t) time_ms * TICRATE;
+    state = (int64_t) (lasttime - (maketic - gametic / ticdup)) * ticdup * 1000;
+
+    if (now <= state)
+        return 0;
+
+    if (now - state >= 1000)
+        return FRACUNIT;
+
+    return (fixed_t) ((now - state) * FRACUNIT / 1000);
+}
+
+//
 // Start game loop
 //
 // Called after the screen is set but before the game starts running.

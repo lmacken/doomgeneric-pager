@@ -187,6 +187,9 @@ P_TeleportMove
     thing->x = x;
     thing->y = y;
 
+    // PAGER: don't draw a teleport as a slide across the map
+    thing->interp = false;
+
     P_SetThingPosition (thing);
 	
     return true;

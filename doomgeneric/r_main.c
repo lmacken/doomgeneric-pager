@@ -35,6 +35,46 @@
 #include "r_local.h"
 #include "r_sky.h"
 #include "pager_opts.h"  // PAGER: function attributes
+#include "i_timer.h"
+#include "m_argv.h"
+#include "doomstat.h"
+
+// PAGER: frame interpolation. The display shows ~26 frames/s but the game
+// ticks at 35 Hz, so drawing whole tics makes motion advance 1 or 2 tics per
+// frame at random (judder). Instead draw the moment between the previous and
+// current tic that matches the time of the frame.
+//   -nointerp disables it.
+//   -nosectorinterp keeps it for the view, things and weapon but draws
+//    doors, lifts and scrolling walls at whole tics, as vanilla does.
+boolean r_interpolate = true;
+boolean r_interpolate_sectors = true;
+fixed_t fractionaltic = FRACUNIT;   // how far we are into the current tic
+int     oldleveltime;               // leveltime before the last G_Ticker
+
+void R_InitInterpolation (void)
+{
+    if (M_CheckParm("-nointerp") || M_CheckParm("-timedemo"))
+        r_interpolate = false;
+
+    if (M_CheckParm("-nosectorinterp"))
+        r_interpolate_sectors = false;
+}
+
+static void R_UpdateFractionalTic (void)
+{
+    if (netgame)
+    {
+        // The game state trails the clock by the network delay; go by the
+        // clock's phase within the tic.
+        fractionaltic = (fixed_t) ((int64_t) I_GetTimeMS() * TICRATE % 1000
+                                   * FRACUNIT / 1000);
+    }
+    else
+    {
+        // Measured from the tic the game state actually stands at.
+        fractionaltic = D_FractionalTic();
+    }
+}
 
 
 
@@ -767,6 +807,8 @@ void R_ExecuteSetViewSize (void)
 
 void R_Init (void)
 {
+    R_InitInterpolation ();
+
     R_InitData ();
     printf (".");
     R_InitPointToAngle ();
@@ -826,12 +868,37 @@ void R_SetupFrame (player_t* player)
     int		i;
     
     viewplayer = player;
-    viewx = player->mo->x;
-    viewy = player->mo->y;
-    viewangle = player->mo->angle + viewangleoffset;
     extralight = player->extralight;
 
-    viewz = player->viewz;
+    if (r_interpolate)
+    {
+        R_UpdateFractionalTic();
+        R_InterpolateTextureOffsets();
+    }
+
+    if (r_interpolate
+        // the player teleported, or appeared, this tic
+        && player->mo->interp == true
+        // no tic ran (paused, menu): nothing to interpolate
+        && leveltime > oldleveltime)
+    {
+        viewx = R_LerpFixed(player->mo->oldx, player->mo->x);
+        viewy = R_LerpFixed(player->mo->oldy, player->mo->y);
+
+        // (oldviewz is P_PlayerThink's: a player who has left a net game
+        // no longer thinks, and their view height stays where it was)
+        viewz = playeringame[player - players]
+              ? R_LerpFixed(player->oldviewz, player->viewz) : player->viewz;
+        viewangle = R_LerpAngle(player->mo->oldangle, player->mo->angle)
+                  + viewangleoffset;
+    }
+    else
+    {
+        viewx = player->mo->x;
+        viewy = player->mo->y;
+        viewz = player->viewz;
+        viewangle = player->mo->angle + viewangleoffset;
+    }
     
     viewsin = finesine[viewangle>>ANGLETOFINESHIFT];
     viewcos = finecosine[viewangle>>ANGLETOFINESHIFT];

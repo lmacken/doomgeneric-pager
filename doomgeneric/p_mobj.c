@@ -440,6 +440,25 @@ P_NightmareRespawn (mobj_t* mobj)
 //
 void P_MobjThinker (mobj_t* mobj)
 {
+    // PAGER: frame interpolation bookkeeping (after Crispy Doom)
+    if (mobj->interp < 0)
+    {
+        mobj->interp++;         // suppressed for this tic
+    }
+    else if (!(mobj->player != NULL && mobj == mobj->player->mo
+               && playeringame[mobj->player - players]))
+    {
+        // Players are handled in P_PlayerThink, which runs first and is
+        // where their angle changes. (Not one who has left a net game:
+        // P_PlayerThink no longer runs for them, and what they leave
+        // behind is an ordinary thing.)
+        mobj->interp = true;
+        mobj->oldx = mobj->x;
+        mobj->oldy = mobj->y;
+        mobj->oldz = mobj->z;
+        mobj->oldangle = mobj->angle;
+    }
+
     // momentum movement
     if (mobj->momx
 	|| mobj->momy
@@ -551,6 +570,13 @@ P_SpawnMobj
 	mobj->z = mobj->ceilingz - mobj->info->height;
     else 
 	mobj->z = z;
+
+    // PAGER: nothing to interpolate from on the tic it appears
+    mobj->interp = false;
+    mobj->oldx = mobj->x;
+    mobj->oldy = mobj->y;
+    mobj->oldz = mobj->z;
+    mobj->oldangle = mobj->angle;
 
     mobj->thinker.function.acp1 = (actionf_p1)P_MobjThinker;
 	
@@ -702,6 +728,10 @@ void P_SpawnPlayer (mapthing_t* mthing)
     mobj->angle	= ANG45 * (mthing->angle/45);
     mobj->player = p;
     mobj->health = p->health;
+
+    // PAGER: no frame interpolation for the tic the player appears in
+    // (see P_PlayerThink)
+    mobj->interp = -1;
 
     p->mo = mobj;
     p->playerstate = PST_LIVE;	
@@ -1032,6 +1062,7 @@ P_SpawnPlayerMissile
     z = source->z + 4*8*FRACUNIT;
 	
     th = P_SpawnMobj (x,y,z, type);
+    th->interp = -1;    // PAGER: player missiles jump ahead on their first tic
 
     if (th->info->seesound)
 	S_StartSound (th, th->info->seesound);

@@ -66,6 +66,11 @@ typedef struct
     fixed_t	sx;
     fixed_t	sy;
 
+    // PAGER: sx and sy at the start of the current tic (frame
+    // interpolation; not saved)
+    fixed_t	oldsx;
+    fixed_t	oldsy;
+
 } pspdef_t;
 
 #endif

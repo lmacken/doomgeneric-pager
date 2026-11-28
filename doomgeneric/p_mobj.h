@@ -249,6 +249,14 @@ typedef struct mobj_s
     int             lastlook;
     mapthing_t      spawnpoint;
     struct mobj_s*  tracer;
+    // PAGER: frame interpolation (after Crispy Doom / [AM]). Position at the
+    // start of the current tic; interp is 1 when it is safe to draw this
+    // mobj between old and current, <0 to suppress for that many tics.
+    int             interp;
+    fixed_t         oldx;
+    fixed_t         oldy;
+    fixed_t         oldz;
+    angle_t         oldangle;
 } mobj_t;
 
 #else
@@ -301,6 +309,14 @@ typedef struct mobj_s
     mapthing_t		spawnpoint;
     struct mobj_s*	tracer;
     
+    // PAGER: frame interpolation (after Crispy Doom / [AM]). Position at the
+    // start of the current tic; interp is 1 when it is safe to draw this
+    // mobj between old and current, <0 to suppress for that many tics.
+    int             interp;
+    fixed_t         oldx;
+    fixed_t         oldy;
+    fixed_t         oldz;
+    angle_t         oldangle;
 } mobj_t;
 
 #endif // MOBJ_ORIGINAL_LAYOUT

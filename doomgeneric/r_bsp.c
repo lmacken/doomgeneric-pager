@@ -20,6 +20,7 @@
 
 
 #include "doomdef.h"
+#include "d_loop.h"	// gametic
 
 #include "m_bbox.h"
 
@@ -89,6 +90,41 @@ cliprange_t*	newend;
 cliprange_t	solidsegs[MAXSEGS];
 
 
+
+
+//
+// R_MaybeInterpolateSector
+// PAGER (after Crispy Doom / [AM]): set the heights this frame draws the
+// sector at. A door, lift or crusher that moved during the last tic is
+// drawn part-way between where it was and where it is, matching how far
+// into the tic this frame falls; anything else is drawn where it is.
+//
+// Called for every sector before the renderer reads its heights: the front
+// sector of each subsector visited, and the back sector of each line added.
+//
+void R_MaybeInterpolateSector (sector_t* sector)
+{
+    if (r_interpolate && r_interpolate_sectors
+	// only if the sector moved in the tic just run
+	&& sector->oldgametic == gametic - 1
+	// and a tic did run (not paused, not in a menu)
+	&& leveltime > oldleveltime)
+    {
+	sector->interpfloorheight =
+	    sector->floorheight != sector->oldfloorheight
+	    ? R_LerpFixed (sector->oldfloorheight, sector->floorheight)
+	    : sector->floorheight;
+	sector->interpceilingheight =
+	    sector->ceilingheight != sector->oldceilingheight
+	    ? R_LerpFixed (sector->oldceilingheight, sector->ceilingheight)
+	    : sector->ceilingheight;
+    }
+    else
+    {
+	sector->interpfloorheight = sector->floorheight;
+	sector->interpceilingheight = sector->ceilingheight;
+    }
+}
 
 
 //
@@ -320,14 +356,16 @@ void R_AddLine (seg_t*	line)
     if (!backsector)
 	goto clipsolid;		
 
+    R_MaybeInterpolateSector (backsector);
+
     // Closed door.
-    if (backsector->ceilingheight <= frontsector->floorheight
-	|| backsector->floorheight >= frontsector->ceilingheight)
+    if (backsector->interpceilingheight <= frontsector->interpfloorheight
+	|| backsector->interpfloorheight >= frontsector->interpceilingheight)
 	goto clipsolid;		
 
     // Window.
-    if (backsector->ceilingheight != frontsector->ceilingheight
-	|| backsector->floorheight != frontsector->floorheight)
+    if (backsector->interpceilingheight != frontsector->interpceilingheight
+	|| backsector->interpfloorheight != frontsector->interpfloorheight)
 	goto clippass;	
 		
     // Reject empty lines used for triggers
@@ -510,19 +548,21 @@ void R_Subsector (int num)
     count = sub->numlines;
     line = &segs[sub->firstline];
 
-    if (frontsector->floorheight < viewz)
+    R_MaybeInterpolateSector (frontsector);
+
+    if (frontsector->interpfloorheight < viewz)
     {
-	floorplane = R_FindPlane (frontsector->floorheight,
+	floorplane = R_FindPlane (frontsector->interpfloorheight,
 				  frontsector->floorpic,
 				  frontsector->lightlevel);
     }
     else
 	floorplane = NULL;
     
-    if (frontsector->ceilingheight > viewz 
+    if (frontsector->interpceilingheight > viewz
 	|| frontsector->ceilingpic == skyflatnum)
     {
-	ceilingplane = R_FindPlane (frontsector->ceilingheight,
+	ceilingplane = R_FindPlane (frontsector->interpceilingheight,
 				    frontsector->ceilingpic,
 				    frontsector->lightlevel);
     }

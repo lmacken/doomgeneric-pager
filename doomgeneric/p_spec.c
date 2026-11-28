@@ -1128,7 +1128,11 @@ void P_UpdateSpecials (void)
 	{
 	  case 48:
 	    // EFFECT FIRSTCOL SCROLL +
-	    sides[line->sidenum[0]].textureoffset += FRACUNIT;
+	    // PAGER: the tic's value goes in basetextureoffset; the
+	    // renderer moves textureoffset on from there between tics
+	    sides[line->sidenum[0]].basetextureoffset += FRACUNIT;
+	    sides[line->sidenum[0]].textureoffset =
+		sides[line->sidenum[0]].basetextureoffset;
 	    break;
 	}
     }
@@ -1486,4 +1490,30 @@ void P_SpawnSpecials (void)
 
     // UNUSED: no horizonal sliders.
     //	P_InitSlidingDoorFrames();
+}
+
+
+//
+// R_InterpolateTextureOffsets
+// PAGER (after Crispy Doom): scrolling walls move one texel per tic. Draw
+// them where they are at this frame's point in the tic.
+//
+void R_InterpolateTextureOffsets (void)
+{
+    int		i;
+
+    if (!r_interpolate || !r_interpolate_sectors || leveltime <= oldleveltime)
+	return;
+
+    for (i = 0 ; i < numlinespecials ; i++)
+    {
+	line_t *line = linespeciallist[i];
+
+	if (line->special == 48)
+	{
+	    side_t *side = &sides[line->sidenum[0]];
+
+	    side->textureoffset = side->basetextureoffset + fractionaltic;
+	}
+    }
 }
