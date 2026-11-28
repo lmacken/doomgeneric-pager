@@ -251,6 +251,8 @@ static void lobby_clear(uint16_t color)
 static void lobby_flush(void)
 {
     if (fbFd >= 0 && renderBuffer) {
+        extern void DG_PresentInvalidate(void);
+        DG_PresentInvalidate();  // we bypass the presenter: next game frame is a full push
         lseek(fbFd, 0, SEEK_SET);
         write(fbFd, renderBuffer, renderBufferSize);
     }

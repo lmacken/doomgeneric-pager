@@ -38,6 +38,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include "doomkeys.h"
 
 #include "doomgeneric.h"
+#include "pager_blit.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -366,6 +367,9 @@ void I_SetPalette (byte* palette)
         
         // Precompute RGB565 for 16-bit framebuffers (avoids 5 bitwise ops per pixel)
         rgb565_palette[i] = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+
+        // ...and the (optionally dithered) copies the panel blit reads
+        PagerBlit_SetColour(i, r, g, b);
     }
 
 #ifdef CMAP256

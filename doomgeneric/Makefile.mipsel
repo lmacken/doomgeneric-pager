@@ -163,7 +163,7 @@ SRC_DOOM = dummy.o am_map.o doomdef.o doomstat.o dstrings.o d_event.o d_items.o 
 SRC_NET = net_packet.o net_io.o net_socket.o net_client.o net_server.o net_loop.o net_query.o net_dedicated.o net_lobby.o
 
 # Pager hardware interface
-SRC_PAGER = i_buzzer.o
+SRC_PAGER = i_buzzer.o pager_blit.o
 
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_NET))
@@ -198,9 +198,6 @@ $(OBJDIR)/%.o:	%.c
 print:
 	@echo OBJS: $(OBJS)
 
-# Precompute row offsets: ENABLED BY DEFAULT (6-7% faster rendering)
-# Eliminates multiply (*320) in inner render loop - uses addition instead
-# Disable with NO_PRECOMPUTE_OFFSETS=1
-ifndef NO_PRECOMPUTE_OFFSETS
-CFLAGS+=-DPRECOMPUTE_ROW_OFFSETS
-endif
+# (Precomputed row offsets in the panel blit - 6-7% faster than multiplying
+# per pixel - used to be switchable here with NO_PRECOMPUTE_OFFSETS. The
+# blit now lives in pager_blit.c and always uses them.)

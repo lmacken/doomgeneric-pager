@@ -9,6 +9,9 @@
 #include "doomdef.h"   // For GS_LEVEL constant
 #include "doomstat.h"  // For gamestate variable
 #include "pager_opts.h"  // PAGER: function attributes
+#include "d_loop.h"      // gametic, for the -fpslog tic histogram
+#include "i_video.h"     // SCREENWIDTH / SCREENHEIGHT: the game buffer
+#include "pager_blit.h"  // game buffer -> panel image
 
 // XXX: HACK
 // Linux's input-event-codes.h and doomkeys.h have many collisions.
@@ -66,6 +69,7 @@
 #include <linux/kd.h>
 #include <linux/vt.h>
 #include <signal.h>
+#include <pthread.h>
 
 #include <stdbool.h>
 
@@ -115,11 +119,80 @@ static int fpsFd = -1;
 
 // Frame rate cap - 35 FPS (DOOM's native TICRATE)
 // Uses clock_nanosleep with absolute timing for precise, consistent frame pacing
-#ifndef DISABLE_FRAME_CAP
+// Runtime control: -uncap disables the cap (for benchmarking with -timedemo).
+// -DDISABLE_FRAME_CAP builds default to uncapped (legacy benchmark builds).
 #define DEFAULT_TARGET_FPS 35
 static long frameTimeNs = 1000000000L / DEFAULT_TARGET_FPS;  // ~28.57ms
 static struct timespec nextFrameTime;
+#ifdef DISABLE_FRAME_CAP
+static int frameCapEnabled = 0;
+#else
+static int frameCapEnabled = 1;
 #endif
+
+// ---------------------------------------------------------------------------
+// Frame presentation
+//
+// PRESENT_ASYNC (legacy): write() the frame and let fbtft's deferred-io
+//   worker push it whenever its timer fires. Cheap for the caller, but the
+//   panel only receives a frame every (deferred delay + push time): ~57ms on
+//   firmware 2.1.0, i.e. ~17 displayed fps no matter how fast we render, and
+//   frames tear because the next write() lands mid-push.
+//
+// PRESENT_SYNC: a presenter thread does write()+fsync() back to back. fsync
+//   forces the push immediately and returns when the panel has the frame, so
+//   pushes run continuously with no deferred-timer gap and never tear.
+//   Firmware 2.1.0 cut the full-frame push to ~37ms (was ~69ms), which makes
+//   this ~26 displayed fps. The game thread is paced off the presenter: it
+//   sleeps while a push is in flight and renders the next frame just in time
+//   for the following one, so what reaches the panel is as fresh as possible.
+//
+// Selection: -present sync|async, otherwise auto (sync when a measured
+// flush is fast enough to beat the async path, i.e. on the new firmware).
+// -fpslog writes rendered/presented fps to /tmp/doom-fps.log once a second.
+//
+// Partial pushes: through mmap, fbtft only pushes the rows that were touched,
+// and push time is linear in rows (480 rows 37.5ms, 360 rows 29.3ms). The
+// presenter therefore copies just the band of rows a frame occupies.
+// -rows N shrinks the gameplay image to N of the 480 rows (centred, black
+// bars at the ends): around 340 rows a push fits inside one 28.6ms game tic,
+// i.e. a true 35 fps with exactly one tic per frame.
+// ---------------------------------------------------------------------------
+enum { PRESENT_ASYNC, PRESENT_SYNC };
+#define PRESENT_SYNC_MAX_FLUSH_US 48000  // slower than this: async shows more frames
+#define PRESENT_MARGIN_NS 3000000L       // slack so the frame is ready before the slot
+
+static int presentMode = PRESENT_ASYNC;
+static pthread_t presentThread;
+static pthread_mutex_t presentLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t presentHave = PTHREAD_COND_INITIALIZER;   // frame queued
+static pthread_cond_t presentTaken = PTHREAD_COND_INITIALIZER;  // presenter took it
+static uint16_t *presentPending = NULL;   // queued frame, not yet picked up
+static uint16_t *presentFree[2];          // spare buffers
+static int presentFreeCount = 0;
+static int64_t presentStartNs = 0;        // when the in-flight push began
+static int64_t presentFlushNs = 37000000; // smoothed write+fsync duration
+static int64_t presentWorkNs = 8000000;   // smoothed tics+render time per frame
+static int64_t presentReturnNs = 0;       // when DG_DrawFrame last returned
+static unsigned int presentedFrames = 0;
+static uint8_t *presentMap = NULL;        // mmap of the fb, for partial pushes
+static int presentInvalidate = 0;         // panel content unknown: push everything
+static unsigned int presentLastY0 = 0, presentLastY1 = 0;  // band currently in the fb
+
+// Which rows of each frame buffer hold the image (the rest is black)
+typedef struct { uint16_t *buf; unsigned int y0, y1; } frame_band_t;
+static frame_band_t frameBands[3];
+static int frameBandCount = 0;
+static unsigned int ticHist[4];           // frames that advanced 0,1,2,3+ tics
+static unsigned int renderedFrames = 0;
+static int fpsLogFd = -1;
+static int64_t fpsLogLastNs = 0;
+
+static inline int64_t mono_ns(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
 
 // framebuffer stuff 
 static uint8_t *fbPtr;
@@ -132,25 +205,6 @@ unsigned int fbWidth, fbHeight;  // Non-static for net_lobby.c access
 static unsigned int fbStride, fbBytesPerPixel, fbOffsetX, fbOffsetY;
 static int fbIs16Bit = 0; // 1 if framebuffer is 16-bit RGB565
 
-// Precomputed lookup tables for scaling (avoids per-pixel division)
-// Full-screen stretched (for gameplay with FOV correction)
-static unsigned int *srcXLookup = NULL;  // For each dest Y, source X
-static unsigned int *srcYLookup = NULL;  // For each dest X, source Y
-#ifdef PRECOMPUTE_ROW_OFFSETS
-static unsigned int *srcRowOffset = NULL;       // Precomputed: srcYLookup[x] * 320
-static unsigned int *srcRowOffsetAspect = NULL; // Precomputed for aspect-correct mode
-#endif
-static unsigned int scaledOutW = 0;
-static unsigned int scaledOutH = 0;
-static unsigned int scaledOffY = 0;
-
-// Aspect-correct (for title screens/menus - uses black bars)
-static unsigned int *srcXLookupAspect = NULL;
-static unsigned int *srcYLookupAspect = NULL;
-static unsigned int aspectOutW = 0;
-static unsigned int aspectOutH = 0;
-static unsigned int aspectOffY = 0;  // Vertical offset for centering (in display rows)
-
 // Cleanup function for signal handling
 static void cleanup_and_exit(int sig) {
 	// Restore text mode if we switched to graphics mode
@@ -159,10 +213,6 @@ static void cleanup_and_exit(int sig) {
 		close(ttyFd);
 	}
 	if (renderBuffer) free(renderBuffer);
-	if (srcXLookup) free(srcXLookup);
-	if (srcYLookup) free(srcYLookup);
-	if (srcXLookupAspect) free(srcXLookupAspect);
-	if (srcYLookupAspect) free(srcYLookupAspect);
 #ifdef ENABLE_FPS_DEBUG
 	if (fpsFd >= 0) close(fpsFd);
 #endif
@@ -717,6 +767,238 @@ static void checkInputDevs() {
 	closedir(dir);
 }
 
+static frame_band_t *band_of(uint16_t *buf) {
+	static frame_band_t whole;
+	for (int i = 0; i < frameBandCount; i++)
+		if (frameBands[i].buf == buf) return &frameBands[i];
+	whole.y0 = 0; whole.y1 = fbHeight;
+	return &whole;
+}
+
+static void band_register(uint16_t *buf) {
+	if (frameBandCount < 3) {
+		frameBands[frameBandCount].buf = buf;
+		frameBands[frameBandCount].y0 = 0;
+		frameBands[frameBandCount].y1 = fbHeight;
+		frameBandCount++;
+	}
+}
+
+// Something else drew to the panel (lobby screens write() the fb directly):
+// make the next presented frame a full push.
+void DG_PresentInvalidate(void) {
+	pthread_mutex_lock(&presentLock);
+	presentInvalidate = 1;
+	pthread_mutex_unlock(&presentLock);
+}
+
+// Copy a frame's rows into the mapped framebuffer: its own band plus whatever
+// the previous frame left outside it (black in this buffer), nothing else.
+// Presenter thread only.
+static void present_copy(const uint16_t *buf) {
+	const size_t rowBytes = fbWidth * sizeof(uint16_t);
+	unsigned int y0 = band_of((uint16_t *)buf)->y0, y1 = band_of((uint16_t *)buf)->y1;
+	unsigned int a, b;
+
+	pthread_mutex_lock(&presentLock);
+	if (presentInvalidate) {
+		presentInvalidate = 0;
+		presentLastY0 = 0; presentLastY1 = fbHeight;
+	}
+	pthread_mutex_unlock(&presentLock);
+
+	a = y0 < presentLastY0 ? y0 : presentLastY0;
+	b = y1 > presentLastY1 ? y1 : presentLastY1;
+	memcpy(presentMap + a * rowBytes, (const uint8_t *)buf + a * rowBytes,
+	       (b - a) * rowBytes);
+	presentLastY0 = y0; presentLastY1 = y1;
+}
+
+static void *present_thread_main(void *arg) {
+	(void)arg;
+	// Never run signal handlers (cleanup_and_exit) on this thread
+	sigset_t all;
+	sigfillset(&all);
+	pthread_sigmask(SIG_BLOCK, &all, NULL);
+
+	uint16_t *done = NULL;
+	int64_t took = 0;
+	for (;;) {
+		pthread_mutex_lock(&presentLock);
+		if (done) {
+			// Hand the pushed buffer back and fold in how long the push took
+			presentFree[presentFreeCount++] = done;
+			presentFlushNs += ((mono_ns() - took) - presentFlushNs) / 8;
+			presentedFrames++;
+		}
+		while (!presentPending)
+			pthread_cond_wait(&presentHave, &presentLock);
+		done = presentPending;
+		presentPending = NULL;
+		took = presentStartNs = mono_ns();
+		pthread_cond_signal(&presentTaken);
+		pthread_mutex_unlock(&presentLock);
+
+		if (!presentMap)
+			pwrite(fbFd, done, renderBufferSize, 0);
+		else
+			present_copy(done);
+		fsync(fbFd);  // forces the deferred push now; returns when it's on the panel
+	}
+	return NULL;
+}
+
+// Decide how frames get to the panel. Called once the fb is open and
+// renderBuffer (cleared) exists.
+static void present_init(void) {
+	const char *why = "default";
+	int want = -1;  // auto
+	int p = M_CheckParmWithArgs("-present", 1);
+	if (p) {
+		if (!strcmp(myargv[p + 1], "sync")) want = PRESENT_SYNC;
+		else if (!strcmp(myargv[p + 1], "async")) want = PRESENT_ASYNC;
+		why = "-present";
+	}
+#ifdef ENABLE_VSYNC
+	if (want < 0) { want = PRESENT_ASYNC; why = "ENABLE_VSYNC build"; }
+#endif
+
+	// Time a forced flush (best of 3). This is the real per-frame display
+	// cost and tells old firmware (~69ms) from 2.1.0+ (~37ms).
+	long best = 1000000;
+	for (int i = 0; i < 3; i++) {
+		int64_t a = mono_ns();
+		pwrite(fbFd, renderBuffer, renderBufferSize, 0);
+		fsync(fbFd);
+		long us = (long)((mono_ns() - a) / 1000);
+		if (us < best) best = us;
+	}
+	if (want < 0) {
+		want = best <= PRESENT_SYNC_MAX_FLUSH_US ? PRESENT_SYNC : PRESENT_ASYNC;
+		why = "auto";
+	}
+
+	if (want == PRESENT_SYNC) {
+		for (int i = 0; i < 2; i++) {
+			presentFree[i] = (uint16_t *)aligned_alloc_cached(renderBufferSize);
+			if (!presentFree[i]) { want = PRESENT_ASYNC; why = "out of memory"; break; }
+			memset(presentFree[i], 0, renderBufferSize);
+			presentFreeCount = i + 1;
+			band_register(presentFree[i]);
+		}
+	}
+	if (want == PRESENT_SYNC && !M_CheckParm("-nommap") &&
+	    fbStride == fbWidth * sizeof(uint16_t)) {
+		void *m = mmap(NULL, renderBufferSize, PROT_READ | PROT_WRITE, MAP_SHARED, fbFd, 0);
+		if (m != MAP_FAILED) {
+			presentMap = m;
+			presentLastY0 = 0; presentLastY1 = fbHeight;
+		}
+	}
+	// (Tried and dropped: having the game thread copy the next frame into
+	// the fb while the previous one is still going out. Slower, 24.2 against
+	// 25.2 fps: fb deferred-io holds its lock for the whole push, so the
+	// copy's page faults block until it ends.)
+	if (want == PRESENT_SYNC) {
+		presentFlushNs = (int64_t)best * 1000;
+		if (pthread_create(&presentThread, NULL, present_thread_main, NULL) != 0) {
+			want = PRESENT_ASYNC; why = "thread create failed";
+		}
+	}
+	presentMode = want;
+	printf("Present: %s (%s), full flush %ld.%ld ms -> %ld fps, partial pushes %s\n",
+	       presentMode == PRESENT_SYNC ? "sync" : "async", why,
+	       best / 1000, (best % 1000) / 100, best ? 1000000 / best : 0,
+	       presentMap ? "on" : "off");
+
+	if (M_CheckParm("-fpslog")) {
+		fpsLogFd = open("/tmp/doom-fps.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		fpsLogLastNs = mono_ns();
+	}
+}
+
+// Queue renderBuffer for the presenter and pick up a fresh buffer to draw
+// the next frame into.
+static void present_frame_sync(void) {
+	int64_t slot = 0;
+
+	pthread_mutex_lock(&presentLock);
+	if (presentReturnNs)
+		presentWorkNs += ((mono_ns() - presentReturnNs) - presentWorkNs) / 8;
+
+	if (presentPending) {
+		// Presenter hasn't picked up the last frame yet (uncapped runs):
+		// newest frame wins, recycle the stale one as our next buffer.
+		uint16_t *stale = presentPending;
+		presentPending = renderBuffer;
+		renderBuffer = stale;
+	} else {
+		presentPending = renderBuffer;
+		renderBuffer = presentFree[--presentFreeCount];
+	}
+	pthread_cond_signal(&presentHave);
+
+	if (frameCapEnabled) {
+		// Back-pressure: wait for the presenter to start pushing this frame,
+		// then note when the push after it can begin.
+		while (presentPending)
+			pthread_cond_wait(&presentTaken, &presentLock);
+		slot = presentStartNs + presentFlushNs - presentWorkNs - PRESENT_MARGIN_NS;
+	}
+	pthread_mutex_unlock(&presentLock);
+
+	// Late latch: idle through most of the in-flight push, then let the game
+	// run its tics and render so the frame completes right as the slot opens.
+	if (slot > mono_ns()) {
+		struct timespec ts = { slot / 1000000000LL, slot % 1000000000LL };
+		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+	}
+}
+
+// Completed panel pushes, counted by the SPI core. Works in async mode too,
+// where nothing in userspace knows which frames made it out.
+#define SPI_SYNC_STAT "/sys/bus/spi/devices/spi1.0/statistics/spi_sync"
+#define SPI_MSGS_PER_FLUSH 6  // firmware 2.1.0: window setup + one data transfer
+static long spi_sync_count(void) {
+	char b[24] = {0};
+	int fd = open(SPI_SYNC_STAT, O_RDONLY);
+	if (fd < 0) return -1;
+	read(fd, b, sizeof(b) - 1);
+	close(fd);
+	return atol(b);
+}
+
+static void fps_log_tick(void) {
+	int64_t now = mono_ns();
+	if (now - fpsLogLastNs < 1000000000LL) return;
+	static unsigned int lastPresented, lastRendered;
+	static long lastSpi = -1;
+	long spi = spi_sync_count();
+	pthread_mutex_lock(&presentLock);
+	unsigned int pres = presentedFrames;
+	long flushUs = (long)(presentFlushNs / 1000), workUs = (long)(presentWorkNs / 1000);
+	pthread_mutex_unlock(&presentLock);
+	char buf[224];
+	int64_t el = (now - fpsLogLastNs) / 1000;  // us
+	long panel10 = (lastSpi >= 0 && spi >= 0)
+		? (long)((spi - lastSpi) * 10000000LL / SPI_MSGS_PER_FLUSH / el) : 0;
+	int len = snprintf(buf, sizeof(buf),
+		"rendered %u.%u fps | panel %ld.%ld fps | presenter %u.%u fps | flush %ld.%ld ms | work %ld.%ld ms | tics/frame 0:%u 1:%u 2:%u 3+:%u\n",
+		(unsigned)((renderedFrames - lastRendered) * 1000000LL / el),
+		(unsigned)((renderedFrames - lastRendered) * 10000000LL / el % 10),
+		panel10 / 10, panel10 % 10,
+		(unsigned)((pres - lastPresented) * 1000000LL / el),
+		(unsigned)((pres - lastPresented) * 10000000LL / el % 10),
+		flushUs / 1000, (flushUs % 1000) / 100, workUs / 1000, (workUs % 1000) / 100,
+		ticHist[0], ticHist[1], ticHist[2], ticHist[3]);
+	memset(ticHist, 0, sizeof(ticHist));
+	write(fpsLogFd, buf, len);
+	lastSpi = spi;
+	lastPresented = pres;
+	lastRendered = renderedFrames;
+	fpsLogLastNs = now;
+}
+
 void DG_Init() {
 	int ret;
 	struct fb_var_screeninfo info;
@@ -726,12 +1008,14 @@ void DG_Init() {
 #ifdef ENABLE_VSYNC
 	printf("VSync: enabled (compile-time)\n");
 #endif
-#ifdef DISABLE_FRAME_CAP
-	printf("Frame cap: disabled (compile-time)\n");
-#else
-	printf("Frame cap: %d FPS\n", DEFAULT_TARGET_FPS);
-	clock_gettime(CLOCK_MONOTONIC, &nextFrameTime);
-#endif
+	if (M_CheckParm("-uncap"))
+		frameCapEnabled = 0;
+	if (frameCapEnabled) {
+		printf("Frame cap: %d FPS\n", DEFAULT_TARGET_FPS);
+		clock_gettime(CLOCK_MONOTONIC, &nextFrameTime);
+	} else {
+		printf("Frame cap: disabled\n");
+	}
 #ifdef ENABLE_FPS_DEBUG
 	printf("FPS debug: enabled (/tmp/fps.log)\n");
 #endif
@@ -798,84 +1082,22 @@ void DG_Init() {
 		if (!renderBuffer)
 			I_Error("Failed to allocate render buffer");
 		memset(renderBuffer, 0, renderBufferSize);
+		band_register(renderBuffer);
 		
 		// Clear the display
 		lseek(fbFd, 0, SEEK_SET);
 		write(fbFd, renderBuffer, renderBufferSize);
+
+		// Pick async vs sync presentation (measures the panel flush time)
+		present_init();
 		
 		fbPtr = NULL;
 		fbOffsetX = 0;
 		fbOffsetY = 0;
 		
-		// Fill entire 222x480 display with 320x200 Doom + 90° CCW rotation
-		// After rotation: Doom width (320) -> display height (480), Doom height (200) -> display width (222)
-		// Scale factors: 480/320 = 1.5 for height, 222/200 = 1.11 for width
-		scaledOutW = fbWidth;   // 222 (fills display width)
-		scaledOutH = fbHeight;  // 480 (fills display height)
-		scaledOffY = 0;  // No offset, fills entire screen
-		
-		// Precompute lookup tables for STRETCHED scaling + rotation (gameplay)
-		// OPTIMIZED: Cache-aligned for sequential reads in render loop
-		srcXLookup = (unsigned int *)aligned_alloc_cached(scaledOutH * sizeof(unsigned int));
-		srcYLookup = (unsigned int *)aligned_alloc_cached(scaledOutW * sizeof(unsigned int));
-		
-		// For each display row (y), compute which Doom column (X) to sample
-		// Display Y maps to Doom X: srcX = y * DoomWidth / displayHeight
-		for (unsigned int y = 0; y < scaledOutH; y++) {
-			srcXLookup[y] = (y * DOOMGENERIC_RESX) / scaledOutH;
-			if (srcXLookup[y] >= DOOMGENERIC_RESX) srcXLookup[y] = DOOMGENERIC_RESX - 1;
-		}
-		// For each display col (x), compute which Doom row (Y) to sample (flipped for CCW)
-		// Display X maps to Doom Y (inverted): srcY = (width-1-x) * DoomHeight / displayWidth
-		for (unsigned int x = 0; x < scaledOutW; x++) {
-			srcYLookup[x] = ((scaledOutW - 1 - x) * DOOMGENERIC_RESY) / scaledOutW;
-			if (srcYLookup[x] >= DOOMGENERIC_RESY) srcYLookup[x] = DOOMGENERIC_RESY - 1;
-		}
-#ifdef PRECOMPUTE_ROW_OFFSETS
-		// Precompute row offsets: eliminates multiply in inner render loop
-		srcRowOffset = (unsigned int *)aligned_alloc_cached(scaledOutW * sizeof(unsigned int));
-		for (unsigned int x = 0; x < scaledOutW; x++) {
-			srcRowOffset[x] = srcYLookup[x] * DOOMGENERIC_RESX;
-		}
-#endif
-		
-		printf("Full-screen: Doom %dx%d -> Display %dx%d (scaled + rotated)\n", 
-		       DOOMGENERIC_RESX, DOOMGENERIC_RESY, fbWidth, fbHeight);
-		
-		// Precompute lookup tables for ASPECT-CORRECT scaling (title screens)
-		// Display: 222 wide x 480 tall. After 90° CCW rotation from Doom's POV: 480 wide x 222 tall
-		// Doom is 320x200 (1.6:1 aspect). To maintain aspect with 222 vertical pixels:
-		// Scaled width = 222 * (320/200) = 222 * 1.6 = 355 display rows
-		// Black bars: (480 - 355) / 2 = 62 pixels on each side
-		aspectOutW = fbWidth;  // 222 - use full display columns (becomes Doom's vertical)
-		aspectOutH = (aspectOutW * DOOMGENERIC_RESX) / DOOMGENERIC_RESY;  // 222 * 320 / 200 = 355
-		if (aspectOutH > fbHeight) aspectOutH = fbHeight;
-		aspectOffY = (fbHeight - aspectOutH) / 2;  // Center vertically: (480 - 355) / 2 = 62
-		
-		// OPTIMIZED: Cache-aligned lookup tables
-		srcXLookupAspect = (unsigned int *)aligned_alloc_cached(aspectOutH * sizeof(unsigned int));
-		srcYLookupAspect = (unsigned int *)aligned_alloc_cached(aspectOutW * sizeof(unsigned int));
-		
-		// For each output row in the aspect-correct region, which Doom X to sample
-		for (unsigned int y = 0; y < aspectOutH; y++) {
-			srcXLookupAspect[y] = (y * DOOMGENERIC_RESX) / aspectOutH;
-			if (srcXLookupAspect[y] >= DOOMGENERIC_RESX) srcXLookupAspect[y] = DOOMGENERIC_RESX - 1;
-		}
-		// For each output column, which Doom Y to sample (inverted for CCW rotation)
-		for (unsigned int x = 0; x < aspectOutW; x++) {
-			srcYLookupAspect[x] = ((aspectOutW - 1 - x) * DOOMGENERIC_RESY) / aspectOutW;
-			if (srcYLookupAspect[x] >= DOOMGENERIC_RESY) srcYLookupAspect[x] = DOOMGENERIC_RESY - 1;
-		}
-#ifdef PRECOMPUTE_ROW_OFFSETS
-		// Precompute row offsets for aspect-correct mode
-		srcRowOffsetAspect = (unsigned int *)aligned_alloc_cached(aspectOutW * sizeof(unsigned int));
-		for (unsigned int x = 0; x < aspectOutW; x++) {
-			srcRowOffsetAspect[x] = srcYLookupAspect[x] * DOOMGENERIC_RESX;
-		}
-#endif
-		
-		printf("Aspect-correct: Doom %dx%d -> %dx%d rows + %d row offset (for menus)\n",
-		       DOOMGENERIC_RESX, DOOMGENERIC_RESY, aspectOutW, aspectOutH, aspectOffY);
+		// Scaling / rotation tables and the -rows, -smoothscale and
+		// -dither options live in pager_blit.c.
+		PagerBlit_Init(fbWidth, fbHeight);
 	} else {
 		printf("Framebuffer: %dx%d, %d-bit\n", fbWidth, fbHeight, info.bits_per_pixel);
 		
@@ -914,138 +1136,32 @@ static inline uint16_t rgb32_to_rgb565(uint32_t pixel) {
 }
 
 HOT_FUNC void DG_DrawFrame() {
-#ifndef DISABLE_FRAME_CAP
-	// Frame rate cap using clock_nanosleep with absolute timing
-	// Provides precise, consistent frame pacing without drift
-	nextFrameTime.tv_nsec += frameTimeNs;
-	if (nextFrameTime.tv_nsec >= 1000000000L) {
-		nextFrameTime.tv_nsec -= 1000000000L;
-		nextFrameTime.tv_sec++;
-	}
-	clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &nextFrameTime, NULL);
-#endif
 
 	if (fbIs16Bit) {
-		// OPTIMIZED 16-bit RGB565 path with 90° CCW rotation
-		// Uses precomputed palette lookup - reads directly from I_VideoBuffer (8-bit indexed)
-		// This bypasses DG_ScreenBuffer entirely, eliminating per-pixel RGB conversion!
-		byte *srcBuf = I_VideoBuffer;
-		
-		// Cache palette pointer locally for faster access
-		const uint16_t *palette = rgb565_palette;
-		
-		// Use aspect-correct rendering for title/menu screens, stretched for gameplay
-		// UNLIKELY: gameplay (GS_LEVEL) is far more common than menus
-		if (UNLIKELY(gamestate != GS_LEVEL) && srcXLookupAspect && srcYLookupAspect) {
-			// Clear buffer first (for black bars at top/bottom)
-			memset(renderBuffer, 0, renderBufferSize);
-			
-			// Render with correct aspect ratio (centered with vertical black bars)
-			// Direct palette lookup: srcBuf[y*320+x] -> palette[index]
-			for (unsigned int y = 0; y < aspectOutH; y++) {
-				uint16_t *dst = renderBuffer + (y + aspectOffY) * fbWidth;
-				unsigned int srcX = srcXLookupAspect[y];
-				const unsigned int *yLookup = srcYLookupAspect;
-				
-#ifdef USE_RENDER_PREFETCH
-				// Prefetch lookup table 8 entries ahead (32-byte cache line = 8 ints)
-				if (y + 8 < aspectOutH) {
-					__builtin_prefetch(&srcXLookupAspect[y + 8], 0, 3);
-				}
-#endif
-				
-				// Process 4 pixels at a time with direct palette lookup
-				unsigned int x = 0;
-#ifdef PRECOMPUTE_ROW_OFFSETS
-				// Optimized: use precomputed row offsets (addition instead of multiply)
-				const unsigned int *rowOffset = srcRowOffsetAspect;
-				for (; x + 3 < aspectOutW; x += 4) {
-					dst[x]   = palette[srcBuf[rowOffset[x]   + srcX]];
-					dst[x+1] = palette[srcBuf[rowOffset[x+1] + srcX]];
-					dst[x+2] = palette[srcBuf[rowOffset[x+2] + srcX]];
-					dst[x+3] = palette[srcBuf[rowOffset[x+3] + srcX]];
-				}
-				for (; x < aspectOutW; x++) {
-					dst[x] = palette[srcBuf[rowOffset[x] + srcX]];
-				}
-#else
-				for (; x + 3 < aspectOutW; x += 4) {
-#ifdef USE_RENDER_PREFETCH
-					// Prefetch ahead in source buffer
-					if (x + 16 < aspectOutW) {
-						__builtin_prefetch(&srcBuf[yLookup[x+16] * DOOMGENERIC_RESX + srcX], 0, 0);
-					}
-#endif
-					dst[x]   = palette[srcBuf[yLookup[x]   * DOOMGENERIC_RESX + srcX]];
-					dst[x+1] = palette[srcBuf[yLookup[x+1] * DOOMGENERIC_RESX + srcX]];
-					dst[x+2] = palette[srcBuf[yLookup[x+2] * DOOMGENERIC_RESX + srcX]];
-					dst[x+3] = palette[srcBuf[yLookup[x+3] * DOOMGENERIC_RESX + srcX]];
-				}
-				// Handle remaining pixels
-				for (; x < aspectOutW; x++) {
-					dst[x] = palette[srcBuf[yLookup[x] * DOOMGENERIC_RESX + srcX]];
-				}
-#endif
-			}
-		} else {
-			// Full-screen stretched rendering (gameplay with FOV correction)
-			// Nearest-neighbor scaling: crisp pixels, authentic retro look
-			for (unsigned int y = 0; y < scaledOutH; y++) {
-				uint16_t *dst = renderBuffer + (y + scaledOffY) * fbWidth;
-				unsigned int srcX = srcXLookup[y];
-				const unsigned int *yLookup = srcYLookup;
-				
-#ifdef USE_RENDER_PREFETCH
-				// Prefetch lookup table 8 entries ahead (32-byte cache line = 8 ints)
-				if (y + 8 < scaledOutH) {
-					__builtin_prefetch(&srcXLookup[y + 8], 0, 3);
-				}
-#endif
-				
-				// Process 4 pixels at a time with direct palette lookup
-				unsigned int x = 0;
-#ifdef PRECOMPUTE_ROW_OFFSETS
-				// Optimized: use precomputed row offsets (addition instead of multiply)
-				const unsigned int *rowOffset = srcRowOffset;
-				for (; x + 3 < scaledOutW; x += 4) {
-					dst[x]   = palette[srcBuf[rowOffset[x]   + srcX]];
-					dst[x+1] = palette[srcBuf[rowOffset[x+1] + srcX]];
-					dst[x+2] = palette[srcBuf[rowOffset[x+2] + srcX]];
-					dst[x+3] = palette[srcBuf[rowOffset[x+3] + srcX]];
-				}
-				for (; x < scaledOutW; x++) {
-					dst[x] = palette[srcBuf[rowOffset[x] + srcX]];
-				}
-#else
-				for (; x + 3 < scaledOutW; x += 4) {
-#ifdef USE_RENDER_PREFETCH
-					// Prefetch ahead in source buffer
-					if (x + 16 < scaledOutW) {
-						__builtin_prefetch(&srcBuf[yLookup[x+16] * DOOMGENERIC_RESX + srcX], 0, 0);
-					}
-#endif
-					dst[x]   = palette[srcBuf[yLookup[x]   * DOOMGENERIC_RESX + srcX]];
-					dst[x+1] = palette[srcBuf[yLookup[x+1] * DOOMGENERIC_RESX + srcX]];
-					dst[x+2] = palette[srcBuf[yLookup[x+2] * DOOMGENERIC_RESX + srcX]];
-					dst[x+3] = palette[srcBuf[yLookup[x+3] * DOOMGENERIC_RESX + srcX]];
-				}
-				// Handle remaining pixels
-				for (; x < scaledOutW; x++) {
-					dst[x] = palette[srcBuf[yLookup[x] * DOOMGENERIC_RESX + srcX]];
-				}
-#endif
-			}
+		// 8-bit game buffer -> rotated RGB565 panel image, straight from
+		// I_VideoBuffer through the precomputed palette (pager_blit.c).
+		// Title and intermission screens are letterboxed; gameplay fills
+		// the panel.
+		{
+			frame_band_t *fb = band_of(renderBuffer);
+
+			PagerBlit_Draw(I_VideoBuffer, renderBuffer,
+			               gamestate != GS_LEVEL, &fb->y0, &fb->y1);
 		}
 		
 		// Write frame to display
 #ifdef ENABLE_FPS_DEBUG
 		uint32_t writeStart = DG_GetTicksMs();
 #endif
-		lseek(fbFd, 0, SEEK_SET);
-		write(fbFd, renderBuffer, renderBufferSize);
+		if (presentMode == PRESENT_SYNC) {
+			present_frame_sync();  // hands off + paces against the presenter
+		} else {
+			lseek(fbFd, 0, SEEK_SET);
+			write(fbFd, renderBuffer, renderBufferSize);
 #ifdef ENABLE_VSYNC
-		fsync(fbFd);  // Wait for SPI transfer (~95ms, ~10 FPS but no tearing)
+			fsync(fbFd);  // Blocking flush on the game thread (legacy)
 #endif
+		}
 #ifdef ENABLE_FPS_DEBUG
 		totalWriteTimeMs += DG_GetTicksMs() - writeStart;
 #endif
@@ -1083,7 +1199,39 @@ HOT_FUNC void DG_DrawFrame() {
 	}
 #endif
 
+	// Frame rate cap using clock_nanosleep with absolute timing.
+	// Pacing happens AFTER the frame is pushed to the display (not before):
+	// sleeping first would let the freshly rendered frame sit stale for the
+	// remainder of the frame budget, adding up to ~18ms of input latency.
+	// (Sync presentation paces itself against the panel instead.)
+	renderedFrames++;
+	if (fpsLogFd >= 0) {
+		static int lastGametic;
+		int dt = gametic - lastGametic;
+		lastGametic = gametic;
+		ticHist[dt < 0 ? 0 : dt > 3 ? 3 : dt]++;
+		fps_log_tick();
+	}
+	if (frameCapEnabled && presentMode != PRESENT_SYNC) {
+		struct timespec nowTs;
+		nextFrameTime.tv_nsec += frameTimeNs;
+		if (nextFrameTime.tv_nsec >= 1000000000L) {
+			nextFrameTime.tv_nsec -= 1000000000L;
+			nextFrameTime.tv_sec++;
+		}
+		// If we fell behind by more than one frame (level load, savegame),
+		// resync instead of racing uncapped to catch up
+		clock_gettime(CLOCK_MONOTONIC, &nowTs);
+		if ((int64_t)(nowTs.tv_sec - nextFrameTime.tv_sec) * 1000000000LL
+		    + (nowTs.tv_nsec - nextFrameTime.tv_nsec) > frameTimeNs) {
+			nextFrameTime = nowTs;
+		}
+		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &nextFrameTime, NULL);
+	}
+
+	// Poll input after the pacing sleep so the next tic sees the freshest state
 	checkKeys();
+	presentReturnNs = mono_ns();
 }
 
 void DG_SleepMs(uint32_t ms) {
