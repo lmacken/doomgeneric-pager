@@ -26,27 +26,33 @@ endif
 # Uses Doom's built-in low-detail mode (pixel doubling) rather than changing
 # internal resolution. This keeps all game math working correctly.
 #
-# POTATO_MODE=1 : Half-width (160 effective columns, 2x horizontal pixels)
+# POTATO_MODE=1 : Half-width (half the view's columns, 2x horizontal pixels)
 # POTATO_MODE=2 : Quarter mode (adds 2x vertical pixels too)
-# Default: Full resolution (320x200)
+# Default: Full resolution
 #
-# Keep internal resolution at 320x200 - potato mode uses pixel doubling
+# (DOOMGENERIC_RESX/Y only size doomgeneric's own RGB buffer, which the
+# Pager's 16-bit path does not use. The game's resolution is HIRES, below.)
 CFLAGS+=-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200
 # (There used to be a -DFIELDOFVIEW=2765 here "to widen the FOV". It never
 # did anything: r_main.c defined FIELDOFVIEW itself, so the game always ran
 # at 90 degrees. The field of view is now the runtime option -fov.)
 
 # =============================================================================
-# NATIVE RESOLUTION
+# RESOLUTION
 # =============================================================================
-# HIRES=1 : the game draws into a 480x222 buffer - the Pager panel's own
-#           size - instead of 320x200 stretched 1.5 x 1.11 at blit time.
-#           The 3D view gets one rendered sample per panel pixel; status bar,
-#           menus and other 2D art are scaled as they are drawn and look as
-#           before. See PAGER_HIRES in i_video.h.
-ifdef HIRES
+# Default : the game draws into a 480x222 buffer - the Pager panel's own
+#           size. The 3D view gets one rendered sample per panel pixel;
+#           status bar, menus and other 2D art are scaled as they are drawn.
+#           See PAGER_HIRES in i_video.h.
+# HIRES=0 : draw at 320x200 and have the blit stretch it over the panel
+#           (1.5 x 1.11), as the Pager build did before.
+HIRES ?= 1
+ifeq ($(HIRES),1)
 CFLAGS+=-DPAGER_HIRES
-$(info Building HIRES: native 480x222 rendering)
+else ifeq ($(HIRES),0)
+$(info Building at 320x200, stretched to the panel (HIRES=0))
+else
+$(error HIRES must be 0 or 1)
 endif
 
 ifdef POTATO_MODE
