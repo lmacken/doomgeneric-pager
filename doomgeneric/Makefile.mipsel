@@ -198,7 +198,7 @@ clean:
 	rm -f $(OUTPUT).gdb
 	rm -f $(OUTPUT).map
 
-$(OUTPUT):	$(OBJS)
+$(OUTPUT):	$(OBJS) $(OBJDIR)/.config
 	@echo [Linking $@]
 	$(VB)$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) \
 	-o $(OUTPUT) $(LIBS)
@@ -212,9 +212,28 @@ $(OBJS): | $(OBJDIR)
 $(OBJDIR):
 	mkdir -p $(OBJDIR)
 
+# Objects built with different settings must never end up in one binary: a
+# 320x200 object and a 480x222 one disagree about the size of every screen
+# buffer. $(OBJDIR)/.config records the compiler, its flags and the object
+# list, and is rewritten - so that everything is rebuilt - whenever they
+# change (HIRES, HEADLESS, NO_LTO, EXTRA_CFLAGS ...).
+CONFIG = $(CC) $(CFLAGS) $(LDFLAGS) : $(OBJS)
+
+$(OBJDIR)/.config: FORCE | $(OBJDIR)
+	@echo "$(CONFIG)" | cmp -s - $@ || echo "$(CONFIG)" > $@
+
+$(OBJS): $(OBJDIR)/.config
+
+.PHONY: FORCE
+FORCE:
+
+# -MMD -MP: the compiler writes each object's header dependencies next to
+# it, so that changing a header (or a struct in one) rebuilds what uses it.
 $(OBJDIR)/%.o:	%.c
 	@echo [Compiling $<]
-	$(VB)$(CC) $(CFLAGS) -c $< -o $@
+	$(VB)$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJS:.o=.d)
 
 print:
 	@echo OBJS: $(OBJS)
