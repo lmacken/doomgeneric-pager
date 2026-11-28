@@ -38,6 +38,7 @@
 #include "i_timer.h"
 #include "m_argv.h"
 #include "doomstat.h"
+#include "v_video.h"
 
 // PAGER: frame interpolation. The display shows ~26 frames/s but the game
 // ticks at 35 Hz, so drawing whole tics makes motion advance 1 or 2 tics per
@@ -758,7 +759,9 @@ void R_ExecuteSetViewSize (void)
     // The view window as the screen-size setting defines it, in 320x200
     // units. R_InitBuffer turns it into buffer pixels: viewwindowx/y,
     // scaledviewwidth and viewheight.
-    if (setblocks == 11)
+    // (With -sbar hud the size that normally leaves room for the status
+    // bar is full height too; ST_DrawHud draws over it.)
+    if (setblocks == 11 || (setblocks == 10 && v_barmode == V_BAR_HUD))
     {
 	origw = ORIGWIDTH;
 	origh = ORIGHEIGHT;

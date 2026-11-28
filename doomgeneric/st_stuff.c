@@ -23,6 +23,7 @@
 #include <stdio.h>
 
 #include "i_system.h"
+#include "i_swap.h"
 #include "i_video.h"
 #include "z_zone.h"
 #include "m_misc.h"
@@ -35,6 +36,7 @@
 #include "doomkeys.h"
 
 #include "g_game.h"
+#include "m_menu.h"
 
 #include "st_stuff.h"
 #include "st_lib.h"
@@ -413,12 +415,52 @@ cheatseq_t cheat_mypos = CHEAT("idmypos", 0);
 //
 void ST_Stop(void);
 
+boolean st_overlay = false;
+
+// The bar at native size is narrower than the screen. Fill its strip with
+// the view border's pattern, and under a full-width view give that the
+// border's bottom bevel - as Crispy Doom does in its widescreen modes.
+// Draws into the backing screen; the bar itself goes on top.
+
+static void ST_drawBarSides(void)
+{
+    char *name = (gamemode == commercial) ? DEH_String("GRNROCK")
+                                          : DEH_String("FLOOR7_2");
+    byte *src = W_CacheLumpName(name, PU_CACHE);
+    byte *dest = st_backing_screen + V_BarTop() * SCREENWIDTH;
+    int side = (SCREENWIDTH - ORIGWIDTH) / 2;
+    patch_t *patch;
+    int x, y;
+
+    for (y = V_BarTop(); y < SCREENHEIGHT; y++)
+	for (x = 0; x < SCREENWIDTH; x++)
+	    *dest++ = src[((y & 63) << 6) + (x & 63)];
+
+    if (scaledviewwidth == SCREENWIDTH)
+    {
+	patch = W_CacheLumpName(DEH_String("brdr_b"), PU_CACHE);
+
+	V_UseShiftLayout(0, SCREENHEIGHT - ORIGHEIGHT);
+	for (x = 0; x < side; x += 8)
+	    V_DrawPatch(x, ST_Y, patch);
+
+	V_UseShiftLayout(SCREENWIDTH - ORIGWIDTH, SCREENHEIGHT - ORIGHEIGHT);
+	for (x = ORIGWIDTH - side; x < ORIGWIDTH; x += 8)
+	    V_DrawPatch(x, ST_Y, patch);
+
+	V_UseBarLayout();
+    }
+}
+
 void ST_refreshBackground(void)
 {
 
     if (st_statusbaron)
     {
         V_UseBuffer(st_backing_screen);
+
+	if (v_barmode != V_BAR_STRETCH && SCREENWIDTH > ORIGWIDTH)
+	    ST_drawBarSides();
 
 	// The backing screen is a whole screen, and the bar is drawn into
 	// it where it will appear, so that it scales exactly as it does
@@ -430,7 +472,17 @@ void ST_refreshBackground(void)
 
         V_RestoreBuffer();
 
-	V_CopyRect(ST_X, ST_Y, st_backing_screen, ST_WIDTH, ST_HEIGHT, ST_X, ST_Y);
+	if (v_barmode != V_BAR_STRETCH)
+	{
+	    // the whole strip, with the pattern either side of the bar
+	    int top = V_BarTop();
+
+	    memcpy(I_VideoBuffer + top * SCREENWIDTH,
+	           st_backing_screen + top * SCREENWIDTH,
+	           (SCREENHEIGHT - top) * SCREENWIDTH);
+	}
+	else
+	    V_CopyRect(ST_X, ST_Y, st_backing_screen, ST_WIDTH, ST_HEIGHT, ST_X, ST_Y);
     }
 
 }
@@ -1064,11 +1116,121 @@ void ST_Drawer (boolean fullscreen, boolean refresh)
     // Do red-/gold-shifts from damage/items
     ST_doPaletteStuff();
 
+    // -sbar 1x / hud: the bar is placed 1:1, centred at the bottom
+    if (v_barmode != V_BAR_STRETCH)
+	V_UseBarLayout();
+
     // If just after ST_Start(), refresh all
     if (st_firsttime) ST_doRefresh();
     // Otherwise, update as little as possible
     else ST_diffDraw();
 
+    V_RestoreLayout();
+
+}
+
+//
+// -sbar hud. The view fills the screen and has just been drawn, so the
+// numbers go straight on top of it, every frame, at one art pixel per
+// screen pixel: health and armour bottom left, ammo and keys bottom right.
+// The idea and the mechanics (no background, nothing erased) are Crispy
+// Doom's "Crispy HUD".
+//
+
+// With no bar art under them the numbers carry no labels, so they are told
+// apart by colour: health stays red, armour is green or blue like the
+// armour worn, ammo is gold. The tall digits are drawn in the palette's
+// red ramp (176-191); these tables move that ramp.
+enum { HUD_GREEN, HUD_BLUE, HUD_GOLD, HUD_NUMCOLOURS };
+
+static byte hud_colour[HUD_NUMCOLOURS][256];
+
+static void ST_initHudColours(void)
+{
+    int i;
+    int c;
+
+    for (c = 0; c < HUD_NUMCOLOURS; c++)
+	for (i = 0; i < 256; i++)
+	    hud_colour[c][i] = i;
+
+    for (i = 0; i < 16; i++)
+    {
+	hud_colour[HUD_GREEN][176 + i] = 112 + i;
+	hud_colour[HUD_BLUE][176 + i] = 192 + i;
+	hud_colour[HUD_GOLD][176 + i] = 160 + i / 2;
+    }
+}
+
+void ST_DrawHud (void)
+{
+    static boolean	colours = false;
+    int		i;
+    int		dw;
+    int		pw;
+    int		x;
+    int		ytall;
+    int		ykeys;
+
+    if (v_barmode != V_BAR_HUD || automapactive
+     || screenblocks != 10 || viewheight != SCREENHEIGHT)
+	return;
+
+    if (!colours)
+    {
+	ST_initHudColours();
+	colours = true;
+    }
+
+    dw = SHORT(tallnum[0]->width);
+    pw = SHORT(tallpercent->width);
+
+    // 4 pixels clear below the tall digits; the three key icons, stacked
+    // as on the bar, end on the same row
+    ytall = SCREENHEIGHT - 4 - SHORT(tallnum[0]->height) - ST_HEALTHY;
+    ykeys = SCREENHEIGHT - 4 - SHORT(keys[0]->height) - ST_KEY2Y;
+
+    st_statusbaron = true;
+    st_overlay = true;
+
+    // health, then armour, from the left edge
+    x = 4;
+    V_UseShiftLayout(x - (ST_HEALTHX - 3 * dw), ytall);
+    STlib_updatePercent(&w_health, true);
+
+    x += 3 * dw + pw + 6;
+    V_UseShiftLayout(x - (ST_ARMORX - 3 * dw), ytall);
+    V_SetTranslation(hud_colour[plyr->armortype >= 2 ? HUD_BLUE : HUD_GREEN]);
+    STlib_updatePercent(&w_armor, true);
+    V_SetTranslation(NULL);
+
+    if (deathmatch)
+    {
+	x += 3 * dw + pw + 6;
+	st_fragson = true;
+	V_UseShiftLayout(x - (ST_FRAGSX - 2 * dw), ytall);
+	STlib_updateNum(&w_frags, true);
+    }
+
+    // ammo against the right edge, keys to its left
+    x = SCREENWIDTH - 4;
+    V_UseShiftLayout(x - ST_AMMOX, ytall);
+    V_SetTranslation(hud_colour[HUD_GOLD]);
+    STlib_updateNum(&w_ready, true);
+    V_SetTranslation(NULL);
+
+    x -= 3 * dw + 6 + SHORT(keys[0]->width);
+    V_UseShiftLayout(x - ST_KEY0X, ykeys);
+    for (i=0;i<3;i++)
+	STlib_updateMultIcon(&w_keyboxes[i], true);
+
+    V_RestoreLayout();
+
+    st_overlay = false;
+    st_statusbaron = false;
+
+    // the bar's own incremental drawing starts over when it comes back
+    st_firsttime = true;
 }
 
 typedef void (*load_callback_t)(char *lumpname, patch_t **variable); 

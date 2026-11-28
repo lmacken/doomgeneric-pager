@@ -63,10 +63,44 @@ typedef enum
     V_LAYOUT_ASPECT
 } v_layout_t;
 
-extern short v_xmap[ORIGWIDTH + 1];
-extern short v_ymap[ORIGHEIGHT + 1];
+extern short *v_xmap;      // [ORIGWIDTH + 1]
+extern short *v_ymap;      // [ORIGHEIGHT + 1]
 
 boolean V_SetLayout(v_layout_t layout);
+
+// How the status bar is shown during play (-sbar <mode>):
+//   STRETCH  the 320x32 bar scaled to the full width, as the whole 2D
+//            layer is (default)
+//   NATIVE   the bar at one art pixel per screen pixel, centred, the
+//            border pattern left and right of it; the view gains the rows
+//   HUD      no bar: full-height view with health, armour, ammo and keys
+//            drawn over it. The centred bar still appears with the automap.
+// After Crispy Doom's widescreen status bar and Crispy HUD.
+
+typedef enum
+{
+    V_BAR_STRETCH,
+    V_BAR_NATIVE,
+    V_BAR_HUD
+} v_barmode_t;
+
+extern v_barmode_t v_barmode;
+
+#define V_SBARHEIGHT 32     // status bar art height, ORIG rows
+
+// First buffer row of the status bar strip when the bar is shown.
+int V_BarTop(void);
+
+// Temporarily place ORIG coordinates 1:1 on the buffer, shifted by
+// (xshift, yshift) buffer pixels; anything that falls outside the buffer
+// is not drawn. V_UseBarLayout is that with the shifts that centre the
+// status bar at the bottom. V_RestoreLayout returns to the frame's layout.
+void V_UseShiftLayout(int xshift, int yshift);
+void V_UseBarLayout(void);
+void V_RestoreLayout(void);
+
+// Recolour patches as they are drawn through a 256-entry table (NULL: off).
+void V_SetTranslation(const byte *table);
 
 // Draw a single column of a patch at ORIG column x, patch top at ORIG row y.
 

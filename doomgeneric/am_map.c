@@ -521,6 +521,7 @@ void AM_LevelInit(void)
     leveljuststarted = 0;
 
     f_x = f_y = 0;
+    finit_height = V_BarTop();   // the bar's top row depends on -sbar
     f_w = finit_width;
     f_h = finit_height;
 

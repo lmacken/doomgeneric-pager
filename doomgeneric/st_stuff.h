@@ -45,6 +45,13 @@ void ST_Ticker (void);
 // Called by main loop.
 void ST_Drawer (boolean fullscreen, boolean refresh);
 
+// -sbar hud: called by the main loop once the view is drawn; draws health,
+// armour, ammo and keys over it.
+void ST_DrawHud (void);
+
+// True while widgets are drawn over the view: nothing to erase them with.
+extern boolean st_overlay;
+
 // Called when the console player is spawned on each level.
 void ST_Start (void);
 

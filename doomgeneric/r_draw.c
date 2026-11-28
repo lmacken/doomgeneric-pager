@@ -827,6 +827,11 @@ R_InitBuffer
     scaledviewwidth = STRETCH_X(origviewwindowx + width) - viewwindowx;
     viewheight = STRETCH_Y(origviewwindowy + height) - viewwindowy;
 
+    // Full width above the status bar: reach down to the bar exactly. The
+    // bar is 35 rows when stretched, 32 at native size (-sbar 1x).
+    if (width == ORIGWIDTH && height != ORIGHEIGHT)
+	viewheight = V_BarTop();
+
     // Column offset. For windows.
     for (i=0 ; i<scaledviewwidth ; i++)
 	columnofs[i] = viewwindowx + i;
@@ -889,7 +894,9 @@ void R_FillBackScreen (void)
     
     src = W_CacheLumpName(name, PU_CACHE); 
 
-    V_FillFlat(background_buffer, 0, ORIGHEIGHT-SBARHEIGHT, src);
+    // (all rows: where the status bar starts depends on -sbar, and only
+    // the part above it is ever copied to the screen)
+    V_FillFlat(background_buffer, 0, ORIGHEIGHT, src);
      
     // Draw screen and bezel; this is done to a separate screen buffer.
 
@@ -971,7 +978,7 @@ void R_DrawViewBorder (void)
   
     bottom = viewwindowy + viewheight;
     right = viewwindowx + scaledviewwidth;
-    sbar = STRETCH_Y(ORIGHEIGHT-SBARHEIGHT);
+    sbar = V_BarTop();
  
     // above the view
     R_VideoErase (0, viewwindowy*SCREENWIDTH);

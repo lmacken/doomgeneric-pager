@@ -21,6 +21,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 
 #include "i_system.h"
@@ -30,6 +31,7 @@
 #include "deh_str.h"
 #include "i_swap.h"
 #include "i_video.h"
+#include "m_argv.h"
 #include "m_bbox.h"
 #include "m_misc.h"
 #include "v_video.h"
@@ -79,10 +81,24 @@ static vpatchclipfunc_t patchclip_callback = NULL;
 // When the buffer is 320x200 both tables are the identity.
 //
 
-short v_xmap[ORIGWIDTH + 1];
-short v_ymap[ORIGHEIGHT + 1];
+static short base_xmap[ORIGWIDTH + 1];
+static short base_ymap[ORIGHEIGHT + 1];
+static short shift_xmap[ORIGWIDTH + 1];
+static short shift_ymap[ORIGHEIGHT + 1];
+
+short *v_xmap = base_xmap;
+short *v_ymap = base_ymap;
 
 static v_layout_t v_layout = (v_layout_t) -1;
+
+v_barmode_t v_barmode = V_BAR_STRETCH;
+
+static const byte *v_translation = NULL;
+
+void V_SetTranslation(const byte *table)
+{
+    v_translation = table;
+}
 
 static void V_BuildMap(short *map, int n, int offset, int size)
 {
@@ -112,11 +128,52 @@ boolean V_SetLayout(v_layout_t layout)
             w = SCREENWIDTH;
     }
 
-    V_BuildMap(v_xmap, ORIGWIDTH, (SCREENWIDTH - w) / 2, w);
-    V_BuildMap(v_ymap, ORIGHEIGHT, 0, SCREENHEIGHT);
+    V_BuildMap(base_xmap, ORIGWIDTH, (SCREENWIDTH - w) / 2, w);
+    V_BuildMap(base_ymap, ORIGHEIGHT, 0, SCREENHEIGHT);
     v_layout = layout;
 
     return true;
+}
+
+int V_BarTop(void)
+{
+    if (v_barmode == V_BAR_STRETCH)
+        return STRETCH_Y(ORIGHEIGHT - V_SBARHEIGHT);
+
+    return SCREENHEIGHT - V_SBARHEIGHT;
+}
+
+void V_UseShiftLayout(int xshift, int yshift)
+{
+    int i, v;
+
+    // Clamped: an ORIG column or row that lands outside the buffer gets
+    // zero size, so the drawing code skips it.
+    for (i = 0; i <= ORIGWIDTH; i++)
+    {
+        v = i + xshift;
+        shift_xmap[i] = v < 0 ? 0 : v > SCREENWIDTH ? SCREENWIDTH : v;
+    }
+
+    for (i = 0; i <= ORIGHEIGHT; i++)
+    {
+        v = i + yshift;
+        shift_ymap[i] = v < 0 ? 0 : v > SCREENHEIGHT ? SCREENHEIGHT : v;
+    }
+
+    v_xmap = shift_xmap;
+    v_ymap = shift_ymap;
+}
+
+void V_UseBarLayout(void)
+{
+    V_UseShiftLayout((SCREENWIDTH - ORIGWIDTH) / 2, SCREENHEIGHT - ORIGHEIGHT);
+}
+
+void V_RestoreLayout(void)
+{
+    v_xmap = base_xmap;
+    v_ymap = base_ymap;
 }
 
 // Draw one run of patch pixels. x, y are ORIG coordinates and must already
@@ -125,6 +182,7 @@ boolean V_SetLayout(v_layout_t layout)
 static inline void V_DrawPost(int x, int y, const byte *source, int count)
 {
     const short *ym = &v_ymap[y];
+    const byte *trans = v_translation;
     int dx = v_xmap[x];
     int dx1 = v_xmap[x + 1];
     int i, n;
@@ -138,6 +196,9 @@ static inline void V_DrawPost(int x, int y, const byte *source, int count)
         for (i = 0; i < count; i++)
         {
             c = source[i];
+
+            if (trans)
+                c = trans[c];
 
             for (n = ym[i + 1] - ym[i]; n > 0; n--)
             {
@@ -706,7 +767,27 @@ void V_Init (void)
     // There used to be separate screens that could be drawn to; these are
     // now handled in the upper layers.
 
+    int p;
+
     V_SetLayout(V_LAYOUT_STRETCH);
+
+    //!
+    // @arg <mode>
+    //
+    // Status bar style: stretch (default), 1x (centred at native pixel
+    // size) or hud (full-height view with an overlay).
+    //
+    p = M_CheckParmWithArgs("-sbar", 1);
+
+    if (p > 0)
+    {
+        if (!strcasecmp(myargv[p + 1], "1x") || !strcasecmp(myargv[p + 1], "native"))
+            v_barmode = V_BAR_NATIVE;
+        else if (!strcasecmp(myargv[p + 1], "hud"))
+            v_barmode = V_BAR_HUD;
+        else if (strcasecmp(myargv[p + 1], "stretch"))
+            I_Error("-sbar: unknown mode '%s' (stretch, 1x, hud)", myargv[p + 1]);
+    }
 }
 
 // Set the buffer that the code draws to.

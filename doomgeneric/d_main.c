@@ -193,6 +193,14 @@ void D_Display (void)
 		R_ExecuteSetViewSize ();
 		oldgamestate = -1;                      // force background redraw
 		borderdrawcount = 3;
+
+		// -sbar 1x / hud: what is drawn beside the native-size bar
+		// depends on the view size. (Not when the bar fills the
+		// width: a refresh it has no need of would only bring
+		// vanilla's quirk of redrawing the ARMS digits on the wrong
+		// background forward.)
+		if (v_barmode != V_BAR_STRETCH && SCREENWIDTH > ORIGWIDTH)
+			redrawsbar = true;
     }
 
     // save the current screen if about to wipe
@@ -252,7 +260,10 @@ void D_Display (void)
     
     // draw the view directly
     if (gamestate == GS_LEVEL && !automapactive && gametic)
+    {
     	R_RenderPlayerView (&players[displayplayer]);
+	ST_DrawHud ();          // -sbar hud: numbers over the view
+    }
 
     if (gamestate == GS_LEVEL && gametic)
     	HU_Drawer ();
