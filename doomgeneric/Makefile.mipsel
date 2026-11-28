@@ -165,6 +165,13 @@ SRC_NET = net_packet.o net_io.o net_socket.o net_client.o net_server.o net_loop.
 # Pager hardware interface
 SRC_PAGER = i_buzzer.o pager_blit.o
 
+# HEADLESS=1 : swap the framebuffer/evdev backend for one that needs no
+# hardware, runs on a virtual clock and dumps frames as PPM. For checking
+# rendering under qemu-user. See doomgeneric_headless.c.
+ifdef HEADLESS
+SRC_DOOM := $(subst doomgeneric_linuxvt.o,doomgeneric_headless.o,$(SRC_DOOM))
+endif
+
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_NET))
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_PAGER))
