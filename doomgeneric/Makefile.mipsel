@@ -78,10 +78,29 @@ endif
 #   -mdsp: Negative performance impact in testing
 #   Manual render prefetch: 35% SLOWER due to lookup-table cache pollution
 #
+# HOST=1 : build for the machine the compiler runs on instead of the Pager:
+# no MIPS options, no LTO, light optimization with debug information, not
+# static, not stripped, and the zone allocator swapped for one that takes
+# every block from malloc (z_native.c, from Chocolate Doom), so that a
+# sanitizer or valgrind sees each allocation. SANITIZE=address (or any
+# other -fsanitize= list) turns one on. Meant for HEADLESS=1: this is the
+# build that "tests/run --asan" in the tooling repository runs.
+ifdef HOST
+CC=cc
+NO_LTO=1
+NO_GCC_PREFETCH=1
+NO_IPA_OPTS=1
+CFLAGS+=-O1 -g -fno-omit-frame-pointer -Wall -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE
+ifdef SANITIZE
+CFLAGS+=-fsanitize=$(SANITIZE)
+LDFLAGS+=-fsanitize=$(SANITIZE)
+endif
+else
 CFLAGS+=-O3 -Wall -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE
 CFLAGS+=-march=24kec -mtune=24kec -mbranch-likely
 CFLAGS+=-ffast-math -funroll-loops -fomit-frame-pointer
 CFLAGS+=-finline-functions
+endif
 
 # LTO: ON by default (10% smaller binary, 17% fewer wasted NOPs)
 # Disable with NO_LTO=1 for faster builds during development
@@ -135,7 +154,9 @@ ifdef DIFF_COPY
 CFLAGS+=-DDIFF_COPY_ENABLED
 endif
 
+ifndef HOST
 LDFLAGS+=-static
+endif
 LIBS+=-lm -lc
 
 # =============================================================================
@@ -199,6 +220,13 @@ endif
 # rendering under qemu-user. See doomgeneric_headless.c.
 ifdef HEADLESS
 SRC_DOOM := $(subst doomgeneric_linuxvt.o,doomgeneric_headless.o,$(SRC_DOOM))
+# zeroed room behind every lump and composite texture, so that a frame
+# does not depend on what the zone happens to hold there: see LUMP_SLACK
+# in w_wad.h
+CFLAGS+=-DLUMP_SLACK=128
+endif
+ifdef HOST
+SRC_DOOM := $(subst z_zone.o,z_native.o,$(SRC_DOOM))
 endif
 
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
@@ -217,8 +245,10 @@ $(OUTPUT):	$(OBJS) $(OBJDIR)/.config
 	@echo [Linking $@]
 	$(VB)$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) \
 	-o $(OUTPUT) $(LIBS)
+ifndef HOST
 	@echo [Stripping debug symbols]
 	$(VB)mipsel-linux-gnu-strip $(OUTPUT) 2>/dev/null || strip $(OUTPUT) 2>/dev/null || true
+endif
 	@echo [Size]
 	-@size $(OUTPUT) 2>/dev/null || true
 

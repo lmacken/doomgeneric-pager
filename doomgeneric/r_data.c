@@ -239,9 +239,12 @@ void R_GenerateComposite (int texnum)
 	
     texture = textures[texnum];
 
-    block = Z_Malloc (texturecompositesize[texnum],
+    block = Z_Malloc (texturecompositesize[texnum] + LUMP_SLACK,
 		      PU_STATIC, 
 		      &texturecomposite[texnum]);	
+#if LUMP_SLACK > 0
+    memset (block + texturecompositesize[texnum], 0, LUMP_SLACK);	// see w_wad.h
+#endif
 
     collump = texturecolumnlump[texnum];
     colofs = texturecolumnofs[texnum];

@@ -413,8 +413,12 @@ void *W_CacheLumpNum(int lumpnum, int tag)
     {
         // Not yet loaded, so load it now
 
-        lump->cache = Z_Malloc(W_LumpLength(lumpnum), tag, &lump->cache);
+        lump->cache = Z_Malloc(W_LumpLength(lumpnum) + LUMP_SLACK, tag,
+                               &lump->cache);
 	W_ReadLump (lumpnum, lump->cache);
+#if LUMP_SLACK > 0
+	memset ((byte *) lump->cache + W_LumpLength(lumpnum), 0, LUMP_SLACK);
+#endif
         result = lump->cache;
     }
 	
