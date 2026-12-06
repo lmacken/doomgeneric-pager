@@ -14,6 +14,7 @@ typedef enum
     PGX_ALWAYSRUN,
     PGX_AUTOUSE,
     PGX_AUTOSAVE,
+    PGX_SECRETS,
     PGX_COUNT
 } pgx_id_t;
 
@@ -32,6 +33,7 @@ extern pgx_t pgx[PGX_COUNT];
 #define pgx_alwaysrun   (pgx[PGX_ALWAYSRUN].value)
 #define pgx_autouse     (pgx[PGX_AUTOUSE].value)
 #define pgx_autosave    (pgx[PGX_AUTOSAVE].value)
+#define pgx_secrets     (pgx[PGX_SECRETS].value)
 
 // Defaults, then the command line, then the -features file.
 void PGX_Init (void);

@@ -36,6 +36,7 @@
 
 #include "r_local.h"
 #include "p_local.h"
+#include "pager_extras.h"
 
 #include "g_game.h"
 
@@ -1059,6 +1060,13 @@ void P_PlayerInSpecialSector (player_t* player)
 	// SECRET SECTOR
 	player->secretcount++;
 	sector->special = 0;
+	// Pager extras: say so (as Crispy Doom and Woof do)
+	if (pgx_secrets && player == &players[consoleplayer])
+	{
+	    player->message = "A SECRET IS REVEALED!";
+	    if (W_CheckNumForName ("dsitmbk") >= 0)
+		S_StartSound (NULL, sfx_itmbk);
+	}
 	break;
 			
       case 11:

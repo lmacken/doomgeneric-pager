@@ -18,6 +18,8 @@
 //                      back to the last save of the level instead of a
 //                      pistol start (default 0). In g_game.c; never in a
 //                      demo or a net game.
+//   -secrets <0|1>     say so when a secret is found (default 0). In
+//                      p_spec.c.
 //
 //   -features <file>   remember what is changed in the menu in this file.
 //                      What it holds wins over the options above.
@@ -39,6 +41,7 @@ pgx_t pgx[PGX_COUNT] =
     { "alwaysrun", "ALWAYS RUN",     "RUN WITHOUT A RUN KEY",          0, 1, off_on },
     { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 0, 1, off_on },
     { "autosave",  "AUTOSAVE",       "SAVE EACH LEVEL, RELOAD ON DEATH", 0, 1, off_on },
+    { "secrets",   "SECRET MESSAGE", "SAY WHEN A SECRET IS FOUND",     0, 1, off_on },
 };
 
 static const char *features_file;
