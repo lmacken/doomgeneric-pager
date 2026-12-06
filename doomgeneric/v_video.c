@@ -91,7 +91,9 @@ short *v_ymap = base_ymap;
 
 static v_layout_t v_layout = (v_layout_t) -1;
 
-v_barmode_t v_barmode = V_BAR_STRETCH;
+// The HUD by default: on a panel 222 rows high the bar costs a sixth of
+// the view. -sbar stretch or -sbar 1x bring the bar back.
+v_barmode_t v_barmode = V_BAR_HUD;
 
 static const byte *v_translation = NULL;
 
@@ -774,8 +776,9 @@ void V_Init (void)
     //!
     // @arg <mode>
     //
-    // Status bar style: stretch (default), 1x (centred at native pixel
-    // size) or hud (full-height view with an overlay).
+    // Status bar style: hud (default: full-height view with an overlay),
+    // stretch (the bar scaled to the full width) or 1x (the bar centred
+    // at native pixel size).
     //
     p = M_CheckParmWithArgs("-sbar", 1);
 
@@ -785,7 +788,9 @@ void V_Init (void)
             v_barmode = V_BAR_NATIVE;
         else if (!strcasecmp(myargv[p + 1], "hud"))
             v_barmode = V_BAR_HUD;
-        else if (strcasecmp(myargv[p + 1], "stretch"))
+        else if (!strcasecmp(myargv[p + 1], "stretch"))
+            v_barmode = V_BAR_STRETCH;
+        else
             I_Error("-sbar: unknown mode '%s' (stretch, 1x, hud)", myargv[p + 1]);
     }
 }

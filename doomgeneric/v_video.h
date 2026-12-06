@@ -70,11 +70,12 @@ boolean V_SetLayout(v_layout_t layout);
 
 // How the status bar is shown during play (-sbar <mode>):
 //   STRETCH  the 320x32 bar scaled to the full width, as the whole 2D
-//            layer is (default)
+//            layer is
 //   NATIVE   the bar at one art pixel per screen pixel, centred, the
 //            border pattern left and right of it; the view gains the rows
 //   HUD      no bar: full-height view with health, armour, ammo and keys
 //            drawn over it. The centred bar still appears with the automap.
+//            (default)
 // After Crispy Doom's widescreen status bar and Crispy HUD.
 
 typedef enum
