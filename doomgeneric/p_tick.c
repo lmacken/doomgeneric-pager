@@ -114,9 +114,7 @@ void P_AllocateThinker (thinker_t*	thinker)
 HOT_FUNC void P_RunThinkers (void)
 {
     thinker_t*	currentthinker;
-#ifdef THINKER_PREFETCH_ENABLED
     thinker_t*	nextthinker;
-#endif
 
     currentthinker = thinkercap.next;
     while (currentthinker != &thinkercap)
@@ -138,6 +136,11 @@ HOT_FUNC void P_RunThinkers (void)
 	if ( currentthinker->function.acv == (actionf_v)(-1) )
 	{
 	    // time to remove it
+#ifndef THINKER_PREFETCH_ENABLED
+	    // (the next one is read before the block goes, as in Chocolate
+	    // Doom; vanilla read it out of the block it had just freed)
+	    nextthinker = currentthinker->next;
+#endif
 	    currentthinker->next->prev = currentthinker->prev;
 	    currentthinker->prev->next = currentthinker->next;
 	    Z_Free (currentthinker);
@@ -146,12 +149,12 @@ HOT_FUNC void P_RunThinkers (void)
 	{
 	    if (currentthinker->function.acp1)
 		currentthinker->function.acp1 (currentthinker);
-	}
-#ifdef THINKER_PREFETCH_ENABLED
-	currentthinker = nextthinker;
-#else
-	currentthinker = currentthinker->next;
+#ifndef THINKER_PREFETCH_ENABLED
+	    // after it has run: a thinker may have added one behind itself
+	    nextthinker = currentthinker->next;
 #endif
+	}
+	currentthinker = nextthinker;
     }
 }
 
