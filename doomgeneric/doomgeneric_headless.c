@@ -24,6 +24,34 @@
  *                    and release it D tics later (default 2)
  *   -trace           print "frame tic ms viewangle x y z" for every frame
  *
+ * For the test suite (tests/run in the tooling repository):
+ *
+ *   -hash [N]        every N tics (default 35) print
+ *                        hash TIC SIM PIX
+ *                    SIM: a checksum of the game's state - players, things,
+ *                    sectors, lines, the random number index - folded in
+ *                    once per tic seen. Two builds that play a demo the
+ *                    same print the same values, whatever they draw.
+ *                    PIX: a checksum of every panel image shown so far.
+ *                    Both run on from one line to the next, so the first
+ *                    line that differs tells when things went apart.
+ *   -stats           at exit print the most the renderer's fixed tables
+ *                    held in any frame, the least memory the zone had
+ *                    free, and frame counts ("stat ..." lines); and as
+ *                    each level starts, the memory free then ("level ...")
+ *   -marks           make a marker system call at the start and the end of
+ *                    every frame presented, for the instruction-counting
+ *                    qemu plugin (tests/emu/insncount.c). Without the
+ *                    plugin the calls fail and nothing else happens.
+ *   -monkey SEED     press and release keys at random (the same ones for
+ *                    the same seed): move, turn, fire, use, change weapon,
+ *                    now and then the map, the screen size, the detail
+ *                    level. To see what breaks. Needs a game to play
+ *                    (-warp): on the title screen any key opens the menu.
+ *
+ * A summary line ("headless: end ...") is printed however the game exits,
+ * including through I_Error, which is how a -timedemo ends.
+ *
  * Build: make -f Makefile.mipsel HEADLESS=1 ...
  */
 #include "doomkeys.h"
@@ -35,17 +63,23 @@
 #include "doomdef.h"
 #include "doomstat.h"
 #include "pager_blit.h"
-#include "r_state.h"
+#include "r_local.h"
+#include "p_local.h"
+#include "m_random.h"
+#include "z_zone.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
+#include <unistd.h>
+#include <sys/syscall.h>
 
 extern uint16_t rgb565_palette[256];
 
 #define MAX_DUMPS 64
-#define MAX_KEYS  64
+#define MAX_KEYS  256
 
 static uint32_t vclock_ms = 1000;
 static unsigned clock_calls;
@@ -68,12 +102,45 @@ static uint16_t panel[PANEL_W * PANEL_H];
 static unsigned int band0, band1;
 
 static struct { int frame; int key; int hold; } keys[MAX_KEYS];
-static int trace;
+static int tracing;
 static int num_keys;
 
 // pending key events: each scripted key becomes a press then a release
 static struct { int frame; int pressed; int key; } evq[MAX_KEYS * 2];
 static int num_ev, next_ev;
+
+// -hash: running checksums of the game state and of the panel
+static int hashing, hash_every = 35, hash_next, hash_tic = -1;
+static uint64_t sim_hash = 14695981039346656037ULL;
+static uint64_t pix_hash = 14695981039346656037ULL;
+
+// -stats: the most (or least) of each seen in any frame, and at which tic
+typedef struct { int v, tic; } mark_t;
+static int stats;
+static mark_t hi_visplanes, hi_drawsegs, hi_vissprites, hi_things;
+static mark_t lo_openings = { INT_MAX, 0 }, lo_zone = { INT_MAX, 0 };
+static int zone_next;
+static int frames_same_tic, frames_skipped_tics, prev_frame_tic = -1;
+static int in_level, level_map, level_time;
+
+// -marks: tell an instruction-counting emulator where frames start and end
+#define MARK_MAGIC 0x444f4f4d
+enum { MARK_INIT, MARK_FRAME_START, MARK_FRAME_END };
+static int marks;
+
+// -monkey
+static int monkey;
+static uint32_t monkey_rng;
+static int monkey_tic = 4;	// leave the first tics alone
+
+static int ended;
+
+// the renderer's tables (r_plane.c, r_things.c) and the index of the
+// random numbers the game itself draws (m_random.c)
+extern visplane_t visplanes[];
+extern visplane_t *lastvisplane;
+extern vissprite_t *vissprite_p;
+extern int prndindex;
 
 // what net_lobby.c expects of the framebuffer backend (never used here)
 int DG_CheckLobbyInput(void) { return 0; }
@@ -132,6 +199,150 @@ static int ev_cmp(const void *a, const void *b)
 	return *(const int *)a - *(const int *)b;   // frame is the first member
 }
 
+static inline void mark(int kind, int value)
+{
+	if (marks)
+		syscall(SYS_prctl, MARK_MAGIC, kind, value, 0, 0);
+}
+
+#define FOLD(h, v) ((h) = ((h) ^ (uint32_t)(v)) * 1099511628211ULL)
+
+//
+// Everything that decides how the game goes on from here, and nothing that
+// drawing a frame may change. (Scrolling walls' textureoffset is moved by
+// the renderer between tics, R_InterpolateTextureOffsets; a sector's
+// interp* heights likewise. Neither is read.)
+//
+static int fold_world(void)
+{
+	thinker_t *th;
+	int i, j, things = 0;
+
+	FOLD(sim_hash, gametic);
+	FOLD(sim_hash, gamestate);
+	FOLD(sim_hash, prndindex);
+	if (gamestate != GS_LEVEL)
+		return 0;	// no level loaded, or its data is on its way out
+
+	FOLD(sim_hash, gameepisode);
+	FOLD(sim_hash, gamemap);
+	FOLD(sim_hash, leveltime);
+	for (i = 0; i < MAXPLAYERS; i++) {
+		const player_t *pl = &players[i];
+
+		if (!playeringame[i])
+			continue;
+		FOLD(sim_hash, pl->playerstate);
+		FOLD(sim_hash, pl->health);
+		FOLD(sim_hash, pl->armorpoints);
+		FOLD(sim_hash, pl->armortype);
+		FOLD(sim_hash, pl->readyweapon);
+		FOLD(sim_hash, pl->pendingweapon);
+		FOLD(sim_hash, pl->viewz);
+		FOLD(sim_hash, pl->killcount);
+		FOLD(sim_hash, pl->itemcount);
+		FOLD(sim_hash, pl->secretcount);
+		FOLD(sim_hash, pl->damagecount);
+		FOLD(sim_hash, pl->bonuscount);
+		for (j = 0; j < NUMAMMO; j++)
+			FOLD(sim_hash, pl->ammo[j]);
+		for (j = 0; j < NUMWEAPONS; j++)
+			FOLD(sim_hash, pl->weaponowned[j]);
+		for (j = 0; j < NUMCARDS; j++)
+			FOLD(sim_hash, pl->cards[j]);
+		for (j = 0; j < NUMPOWERS; j++)
+			FOLD(sim_hash, pl->powers[j]);
+	}
+	for (th = thinkercap.next; th != &thinkercap; th = th->next) {
+		const mobj_t *mo = (const mobj_t *)th;
+
+		if (th->function.acp1 != (actionf_p1)P_MobjThinker)
+			continue;
+		things++;
+		FOLD(sim_hash, mo->x);
+		FOLD(sim_hash, mo->y);
+		FOLD(sim_hash, mo->z);
+		FOLD(sim_hash, mo->angle);
+		FOLD(sim_hash, mo->momx);
+		FOLD(sim_hash, mo->momy);
+		FOLD(sim_hash, mo->momz);
+		FOLD(sim_hash, mo->type);
+		FOLD(sim_hash, mo->health);
+		FOLD(sim_hash, mo->tics);
+		FOLD(sim_hash, mo->flags);
+		FOLD(sim_hash, mo->state - states);
+	}
+	FOLD(sim_hash, things);
+	for (i = 0; i < numsectors; i++) {
+		FOLD(sim_hash, sectors[i].floorheight);
+		FOLD(sim_hash, sectors[i].ceilingheight);
+		FOLD(sim_hash, sectors[i].lightlevel);
+		FOLD(sim_hash, sectors[i].special);
+	}
+	for (i = 0; i < numlines; i++)
+		FOLD(sim_hash, lines[i].special);
+	for (i = 0; i < numsides; i++) {
+		FOLD(sim_hash, sides[i].toptexture);
+		FOLD(sim_hash, sides[i].midtexture);
+		FOLD(sim_hash, sides[i].bottomtexture);
+	}
+	return things;
+}
+
+static void fold_panel(void)
+{
+	const uint32_t *w = (const uint32_t *)panel;
+	int n = PANEL_W * PANEL_H / 2;
+
+	while (n--)
+		FOLD(pix_hash, *w++);
+}
+
+static void note_hi(mark_t *m, int v)
+{
+	if (v > m->v) {
+		m->v = v;
+		m->tic = gametic;
+	}
+}
+
+static void note_lo(mark_t *m, int v)
+{
+	if (v < m->v) {
+		m->v = v;
+		m->tic = gametic;
+	}
+}
+
+// Runs however the game ends: -frames, a menu's Quit, I_Error.
+static void report(void)
+{
+	if (ended)
+		return;
+	ended = 1;
+	if (hashing)
+		printf("hash end %d %016llx %016llx\n", gametic,
+		       (unsigned long long)sim_hash, (unsigned long long)pix_hash);
+	if (stats) {
+		printf("stat frames %d tics %d same_tic %d skipped_tics %d\n",
+		       frame_no, gametic, frames_same_tic, frames_skipped_tics);
+		printf("stat visplanes %d at %d\n", hi_visplanes.v, hi_visplanes.tic);
+		printf("stat drawsegs %d at %d of %d\n", hi_drawsegs.v,
+		       hi_drawsegs.tic, MAXDRAWSEGS);
+		printf("stat vissprites %d at %d of %d\n", hi_vissprites.v,
+		       hi_vissprites.tic, MAXVISSPRITES);
+		if (lo_openings.v != INT_MAX)
+			printf("stat openings_left %d at %d\n", lo_openings.v,
+			       lo_openings.tic);
+		printf("stat things %d at %d\n", hi_things.v, hi_things.tic);
+		if (lo_zone.v != INT_MAX)
+			printf("stat zone_free %d at %d of %u\n", lo_zone.v,
+			       lo_zone.tic, Z_ZoneSize());
+	}
+	printf("headless: end at tic %d after %d frames\n", gametic, frame_no);
+	fflush(stdout);
+}
+
 void DG_Init(void)
 {
 	int p;
@@ -143,7 +354,7 @@ void DG_Init(void)
 	if ((p = M_CheckParmWithArgs("-dumpdir", 1)))
 		dump_dir = myargv[p + 1];
 	dump_raw = M_CheckParm("-dumpraw") > 0;
-	trace = M_CheckParm("-trace") > 0;
+	tracing = M_CheckParm("-trace") > 0;
 	PagerBlit_Init(PANEL_W, PANEL_H);
 	if ((p = M_CheckParmWithArgs("-frames", 1)))
 		last_frame = atoi(myargv[p + 1]);
@@ -151,6 +362,19 @@ void DG_Init(void)
 		frametime_ms = atoi(myargv[p + 1]);
 	if ((p = M_CheckParmWithArgs("-keys", 1)))
 		parse_list(myargv[p + 1], add_key);
+	if ((p = M_CheckParm("-hash"))) {
+		hashing = 1;
+		if (p + 1 < myargc && atoi(myargv[p + 1]) > 0)
+			hash_every = atoi(myargv[p + 1]);
+		hash_next = hash_every;
+	}
+	stats = M_CheckParm("-stats") > 0;
+	marks = M_CheckParm("-marks") > 0;
+	if ((p = M_CheckParmWithArgs("-monkey", 1))) {
+		monkey = 1;
+		monkey_rng = (uint32_t)strtoul(myargv[p + 1], NULL, 10) * 2654435761u + 1;
+	}
+	atexit(report);
 
 	for (p = 0; p < num_keys; p++) {
 		evq[num_ev].frame = keys[p].frame;
@@ -164,6 +388,7 @@ void DG_Init(void)
 
 	printf("headless: buffer %dx%d, %d dump(s), stop at tic %d\n",
 	       SCREENWIDTH, SCREENHEIGHT, num_dumps, last_frame);
+	mark(MARK_INIT, 0);
 }
 
 static void put565(FILE *f, uint16_t c)
@@ -205,11 +430,67 @@ void DG_DrawFrame(void)
 {
 	int i;
 
+	mark(MARK_FRAME_START, gametic);
 	frame_no++;
-	if (trace && gamestate == GS_LEVEL)
+	if (tracing && gamestate == GS_LEVEL)
 		printf("trace %d %d %u %u %d %d %d\n", frame_no, gametic, vclock_ms,
 		       (unsigned)viewangle, viewx, viewy, viewz);
 	PagerBlit_Draw(I_VideoBuffer, panel, gamestate != GS_LEVEL, &band0, &band1);
+	mark(MARK_FRAME_END, gametic);
+
+	if (hashing || stats) {
+		// the game's state once per tic seen: a screen wipe shows many
+		// frames of one tic, and how many depends on the resolution
+		if (gametic != hash_tic) {
+			int things = (hashing || gamestate == GS_LEVEL) ? fold_world() : 0;
+
+			hash_tic = gametic;
+			if (stats && gamestate == GS_LEVEL)
+				note_hi(&hi_things, things);
+		}
+		if (hashing) {
+			fold_panel();
+			if (gametic >= hash_next) {
+				printf("hash %d %016llx %016llx\n", gametic,
+				       (unsigned long long)sim_hash,
+				       (unsigned long long)pix_hash);
+				/* (so that a run that crashes has said
+				 * how far it got) */
+				fflush(stdout);
+				while (hash_next <= gametic)
+					hash_next += hash_every;
+			}
+		}
+	}
+	if (stats) {
+		if (gametic == prev_frame_tic)
+			frames_same_tic++;
+		else if (prev_frame_tic >= 0 && gametic > prev_frame_tic + 1)
+			frames_skipped_tics += gametic - prev_frame_tic - 1;
+		prev_frame_tic = gametic;
+		// (while the map is up the 3D view is not drawn, and these are
+		// what the last frame that drew it left behind)
+		if (gamestate == GS_LEVEL) {
+			note_hi(&hi_visplanes, lastvisplane - visplanes);
+			note_hi(&hi_drawsegs, ds_p - drawsegs);
+			note_hi(&hi_vissprites, vissprite_p - vissprites);
+			note_lo(&lo_openings, R_OpeningsLeft());
+		}
+		// walking the whole zone is not free: once a second will do
+		if (gametic >= zone_next) {
+			note_lo(&lo_zone, Z_FreeMemory());
+			zone_next = gametic + 35;
+		}
+		// a level just started (or started again, or was loaded): what
+		// is free now is what is left once it and all before it are in
+		if (gamestate == GS_LEVEL
+		    && (!in_level || gamemap != level_map || leveltime < level_time))
+			printf("level %d %d tic %d zone_free %d\n", gameepisode,
+			       gamemap, gametic, Z_FreeMemory());
+		in_level = gamestate == GS_LEVEL;
+		level_map = gamemap;
+		level_time = leveltime;
+	}
 
 	for (i = 0; i < num_dumps; i++)
 		if (!dump_done[i] && gametic >= dump_at[i]) {
@@ -242,6 +523,82 @@ uint32_t DG_GetTicksMs(void)
 	return vclock_ms;
 }
 
+//
+// The monkey. One tic in four it changes one of the keys that are held to
+// play - pressed if it was up, released if it was down - drawn from a list
+// in which the ones that matter come up more often. Now and then it taps
+// another key instead: a weapon, the screen size, the detail level, the
+// gamma, or the map, which it puts away again a couple of seconds later.
+// Keys that could end the run or park it in a menu (Escape, Enter, the
+// save and load keys, pause) are not on either list.
+//
+static const unsigned char monkey_held[] = {
+	KEY_UPARROW, KEY_UPARROW, KEY_UPARROW, KEY_UPARROW, KEY_UPARROW,
+	KEY_UPARROW, KEY_DOWNARROW, KEY_DOWNARROW,
+	KEY_LEFTARROW, KEY_LEFTARROW, KEY_LEFTARROW,
+	KEY_RIGHTARROW, KEY_RIGHTARROW, KEY_RIGHTARROW,
+	KEY_STRAFE_L, KEY_STRAFE_R,
+	KEY_FIRE, KEY_FIRE, KEY_FIRE, KEY_FIRE,
+	KEY_USE, KEY_USE, KEY_USE,
+	KEY_RSHIFT, KEY_RSHIFT,
+};
+static const unsigned char monkey_taps[] = {
+	'1', '2', '3', '4', '5', '6', '7', '2', '3', '4',
+	KEY_MINUS, KEY_EQUALS, KEY_EQUALS, KEY_F5, KEY_F11, KEY_TAB,
+};
+#define MONKEY_QUEUE 8
+static struct { int tic; unsigned char key, pressed; } monkey_q[MONKEY_QUEUE];
+static int monkey_queued;
+static unsigned char monkey_down[256];
+
+static void monkey_add(int tic, int key, int pressed)
+{
+	if (monkey_queued < MONKEY_QUEUE) {
+		monkey_q[monkey_queued].tic = tic;
+		monkey_q[monkey_queued].key = (unsigned char)key;
+		monkey_q[monkey_queued].pressed = (unsigned char)pressed;
+		monkey_queued++;
+	}
+}
+
+static void monkey_tap(int tic, int key)
+{
+	monkey_add(tic, key, 1);
+	monkey_add(tic + 2, key, 0);
+}
+
+static int monkey_next(int *pressed, unsigned char *doomKey)
+{
+	int i;
+
+	if (gametic > monkey_tic) {
+		uint32_t r;
+
+		monkey_tic = gametic;
+		monkey_rng = monkey_rng * 1664525u + 1013904223u;
+		r = monkey_rng >> 8;
+		if ((r & 3) == 0) {
+			int key = monkey_held[(r >> 8) % sizeof(monkey_held)];
+
+			monkey_add(gametic, key, monkey_down[key] ^= 1);
+		} else if ((r & 63) == 1) {
+			int key = monkey_taps[(r >> 8) % sizeof(monkey_taps)];
+
+			monkey_tap(gametic, key);
+			if (key == KEY_TAB)
+				monkey_tap(gametic + 70, key);
+		}
+	}
+	for (i = 0; i < monkey_queued; i++)
+		if (monkey_q[i].tic <= gametic) {
+			*doomKey = monkey_q[i].key;
+			*pressed = monkey_q[i].pressed;
+			monkey_q[i] = monkey_q[--monkey_queued];
+			return 1;
+		}
+	return 0;
+}
+
 int DG_GetKey(int *pressed, unsigned char *doomKey)
 {
 	if (next_ev < num_ev && evq[next_ev].frame <= gametic) {
@@ -250,6 +607,8 @@ int DG_GetKey(int *pressed, unsigned char *doomKey)
 		next_ev++;
 		return 1;
 	}
+	if (monkey)
+		return monkey_next(pressed, doomKey);
 	return 0;
 }
 
