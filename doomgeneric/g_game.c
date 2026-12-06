@@ -675,6 +675,52 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
  
 
 //
+// Pager extras: autosave, and where dying goes back to
+//
+#define AUTOSAVE_SLOT	9		// doomsav9.dsg: the menu shows 0-5
+
+static boolean	autosave_pending;	// a level has just been set up
+static char	lastsave[256];		// the last save made or loaded in
+					// this level, if any
+static int	lastload_tic = -1000;	// gametic when a game was last loaded
+static int	alive_tic;		// the last gametic the player lived
+
+//
+// G_AutoSave
+// Save the level as the player enters it, in a slot of its own. Never in
+// a demo or a net game, and never fatal: G_DoSaveGame stops the game when
+// it cannot open its file, which a convenience must not.
+//
+static void G_AutoSave (void)
+{
+    player_t*	player = &players[consoleplayer];
+    char*	message = player->message;
+    int		limit = vanilla_savegame_limit;
+    FILE*	probe;
+
+    if (!pgx_autosave || !usergame || demoplayback || demorecording
+	|| netgame || player->playerstate != PST_LIVE)
+	return;
+
+    probe = fopen (P_TempSaveGameFile (), "wb");
+    if (probe == NULL)
+    {
+	player->message = "CANNOT AUTOSAVE HERE";
+	return;
+    }
+    fclose (probe);
+
+    savegameslot = AUTOSAVE_SLOT;
+    M_snprintf (savedescription, sizeof (savedescription), "AUTOSAVE");
+    vanilla_savegame_limit = 0;		// this engine loads what it writes
+    G_DoSaveGame ();
+    vanilla_savegame_limit = limit;
+
+    // no "game saved" at every level, but a word when it was not
+    player->message = savegame_error ? "AUTOSAVE FAILED" : message;
+}
+
+//
 // G_DoLoadLevel 
 //
 void G_DoLoadLevel (void) 
@@ -747,6 +793,12 @@ void G_DoLoadLevel (void)
     {
         players[consoleplayer].message = "Press escape to quit.";
     }
+
+    // Pager extras: G_Ticker saves once the level stands (G_AutoSave).
+    // Until then there is no save of this level to go back to: one from
+    // an earlier level, or from another game, is not it.
+    autosave_pending = true;
+    lastsave[0] = '\0';
 } 
 
 static void SetJoyButtons(unsigned int buttons_mask)
@@ -976,6 +1028,19 @@ HOT_FUNC void G_Ticker (void)
 	  case ga_nothing: 
 	    break; 
 	} 
+    }
+
+    // Pager extras: the autosave of a level just entered, and how long
+    // the player has lived (G_DoReborn)
+    if (gamestate == GS_LEVEL)
+    {
+	if (autosave_pending)
+	{
+	    autosave_pending = false;
+	    G_AutoSave ();
+	}
+	if (players[consoleplayer].playerstate == PST_LIVE)
+	    alive_tic = gametic;
     }
     
     // get commands, check consistancy,
@@ -1333,6 +1398,21 @@ void G_DoReborn (int playernum)
     {
 	// reload the level from scratch
 	gameaction = ga_loadlevel;  
+
+	// Pager extras: with autosave on, go back to the last save of this
+	// level instead (the one made as it began, or the player's own if
+	// later). Not if he lived for under two seconds after it was last
+	// loaded: a save that cannot be survived would be a trap.
+	if (pgx_autosave && usergame && !demoplayback && !demorecording
+	    && lastsave[0] && M_FileExists (lastsave)
+	    && alive_tic - lastload_tic > 2 * TICRATE)
+	{
+	    printf ("G_DoReborn: back to %s\n", lastsave);
+	    G_LoadGame (lastsave);
+	    // G_DoLoadGame sets it again when the load works; if it does
+	    // not, the next try is the level from scratch
+	    lastsave[0] = '\0';
+	}
     }
     else 
     {
@@ -1648,6 +1728,7 @@ void G_DoLoadGame (void)
     
     // load a base level 
     G_InitNew (gameskill, gameepisode, gamemap); 
+    autosave_pending = false;		// this is no level start
  
     leveltime = savedleveltime;
 
@@ -1661,6 +1742,10 @@ void G_DoLoadGame (void)
 	I_Error ("Bad savegame");
 
     fclose(save_stream);
+
+    // Pager extras: dying goes back to here
+    M_StringCopy (lastsave, savename, sizeof (lastsave));
+    lastload_tic = gametic;
     
     if (setsizeneeded)
     	R_ExecuteSetViewSize ();
@@ -1735,7 +1820,8 @@ void G_DoSaveGame (void)
     
     // Finish up, close the savegame file.
 
-    fclose(save_stream);
+    if (fclose(save_stream) != 0)
+        savegame_error = true;      // Pager: the last of it did not fit
 
     if (recovery_savegame_file != NULL)
     {
@@ -1747,11 +1833,25 @@ void G_DoSaveGame (void)
                 temp_savegame_file, recovery_savegame_file);
     }
 
+    // Pager: a save that was not written whole (a full card) does not
+    // take the place of a good one, and is not what dying goes back to.
+
+    if (savegame_error)
+    {
+        remove(temp_savegame_file);
+        gameaction = ga_nothing;
+        M_StringCopy(savedescription, "", sizeof(savedescription));
+        players[consoleplayer].message = "SAVE FAILED";
+        R_FillBackScreen ();
+        return;
+    }
+
     // Now rename the temporary savegame file to the actual savegame
     // file, overwriting the old savegame if there was one there.
 
     remove(savegame_file);
     rename(temp_savegame_file, savegame_file);
+    M_StringCopy (lastsave, savegame_file, sizeof (lastsave));
     
     gameaction = ga_nothing;
     M_StringCopy(savedescription, "", sizeof(savedescription));

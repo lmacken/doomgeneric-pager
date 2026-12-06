@@ -14,6 +14,10 @@
 //   -autouse <0|1>     open the door or press the switch the player walks
 //                      up to: not exits, and not without the key (default
 //                      0). In G_BuildTiccmd too, with P_AutoUseLine.
+//   -autosave <0|1>    save at the start of every level; dying then goes
+//                      back to the last save of the level instead of a
+//                      pistol start (default 0). In g_game.c; never in a
+//                      demo or a net game.
 //
 //   -features <file>   remember what is changed in the menu in this file.
 //                      What it holds wins over the options above.
@@ -34,6 +38,7 @@ pgx_t pgx[PGX_COUNT] =
 {
     { "alwaysrun", "ALWAYS RUN",     "RUN WITHOUT A RUN KEY",          0, 1, off_on },
     { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 0, 1, off_on },
+    { "autosave",  "AUTOSAVE",       "SAVE EACH LEVEL, RELOAD ON DEATH", 0, 1, off_on },
 };
 
 static const char *features_file;

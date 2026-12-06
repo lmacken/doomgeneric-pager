@@ -381,7 +381,8 @@ menu_t  OptionsDef =
 menuitem_t ExtrasMenu[PGX_COUNT]=
 {
     {2,"",M_ChangeExtra,'r'},
-    {2,"",M_ChangeExtra,'u'}
+    {2,"",M_ChangeExtra,'u'},
+    {2,"",M_ChangeExtra,'s'}
 };
 
 menu_t  ExtrasDef =
