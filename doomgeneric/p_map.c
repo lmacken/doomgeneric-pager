@@ -1174,6 +1174,158 @@ boolean	PTR_UseTraverse (intercept_t* in)
 
 
 //
+// P_AutoUseLine
+// Pager extras (-autouse): the line that pressing Use would work on right
+// now, if it is one a player walking up to it means to use, else NULL:
+//  - a door opened by hand, when it is shut and at rest (using one that
+//    is moving sends it back) and he has the key it wants;
+//  - a switch, likewise with its key. *door is false for these: the
+//    caller presses them once, not for as long as they are faced.
+// Not exits: ending the level stays the player's own decision. And since
+// the press is made a tic or two after this look (G_AutoUse), by when he
+// may have turned or stepped far enough for it to land on the line next
+// door, nothing at all while an exit switch is within reach of that.
+// Looks only; nothing the game goes by is changed.
+//
+static line_t*	autouse_line;
+static mobj_t*	autouse_thing;
+static fixed_t	autouse_reach;
+static boolean	autouse_exit;
+
+static boolean PIT_AutoUseExit (line_t* ld)
+{
+    fixed_t	x = autouse_thing->x;
+    fixed_t	y = autouse_thing->y;
+
+    if ((ld->special == 11 || ld->special == 51)
+	&& ld->bbox[BOXLEFT] <= x + autouse_reach
+	&& ld->bbox[BOXRIGHT] >= x - autouse_reach
+	&& ld->bbox[BOXBOTTOM] <= y + autouse_reach
+	&& ld->bbox[BOXTOP] >= y - autouse_reach)
+    {
+	autouse_exit = true;
+	return false;
+    }
+    return true;
+}
+
+// Is a switch that ends the level within twice the reach of Use (four
+// times in a net game, where the press takes longer to arrive)?
+static boolean P_AutoUseExitNear (mobj_t* thing)
+{
+    int		xl, xh, yl, yh, bx, by;
+
+    autouse_thing = thing;
+    autouse_reach = (netgame ? 4 : 2) * USERANGE;
+    autouse_exit = false;
+
+    xl = (thing->x - autouse_reach - bmaporgx) >> MAPBLOCKSHIFT;
+    xh = (thing->x + autouse_reach - bmaporgx) >> MAPBLOCKSHIFT;
+    yl = (thing->y - autouse_reach - bmaporgy) >> MAPBLOCKSHIFT;
+    yh = (thing->y + autouse_reach - bmaporgy) >> MAPBLOCKSHIFT;
+
+    validcount++;
+    for (bx = xl; bx <= xh && !autouse_exit; bx++)
+	for (by = yl; by <= yh && !autouse_exit; by++)
+	    P_BlockLinesIterator (bx, by, PIT_AutoUseExit);
+
+    return autouse_exit;
+}
+
+static boolean PTR_AutoUseTraverse (intercept_t* in)
+{
+    line_t*	line = in->d.line;
+
+    if (!line->special)
+    {
+	P_LineOpening (line);
+	return openrange > 0;		// a wall ends it, an opening does not
+    }
+
+    // Use does nothing from behind (but for one line type nobody walks
+    // up to from there)
+    if (P_PointOnLineSide (usething->x, usething->y, line) == 0)
+	autouse_line = line;
+    return false;
+}
+
+static boolean P_HasKey (player_t* player, card_t card, card_t skull)
+{
+    return player->cards[card] || player->cards[skull];
+}
+
+line_t* P_AutoUseLine (player_t* player, boolean* door)
+{
+    int		angle;
+    fixed_t	x1, y1, x2, y2;
+    line_t*	line;
+    sector_t*	sec;
+
+    usething = player->mo;
+    angle = player->mo->angle >> ANGLETOFINESHIFT;
+    x1 = player->mo->x;
+    y1 = player->mo->y;
+    x2 = x1 + (USERANGE>>FRACBITS)*finecosine[angle];
+    y2 = y1 + (USERANGE>>FRACBITS)*finesine[angle];
+
+    autouse_line = NULL;
+    P_PathTraverse (x1, y1, x2, y2, PT_ADDLINES, PTR_AutoUseTraverse);
+    line = autouse_line;
+    if (line == NULL || P_AutoUseExitNear (player->mo))
+	return NULL;
+
+    *door = false;
+    switch (line->special)
+    {
+      // doors opened by hand, some behind a key
+      case 26: case 32:
+	if (!P_HasKey (player, it_bluecard, it_blueskull)) return NULL;
+	goto manual;
+      case 27: case 34:
+	if (!P_HasKey (player, it_yellowcard, it_yellowskull)) return NULL;
+	goto manual;
+      case 28: case 33:
+	if (!P_HasKey (player, it_redcard, it_redskull)) return NULL;
+	goto manual;
+      case 1: case 31: case 117: case 118:
+      manual:
+	if (line->sidenum[1] == -1)
+	    return NULL;
+	sec = sides[line->sidenum[1]].sector;
+	if (sec->specialdata || sec->ceilingheight > sec->floorheight)
+	    return NULL;		// moving, or standing open
+	*door = true;
+	return line;
+
+      // exits
+      case 11: case 51:
+	return NULL;
+
+      // switches behind a key
+      case 99: case 133:
+	return P_HasKey (player, it_bluecard, it_blueskull) ? line : NULL;
+      case 134: case 135:
+	return P_HasKey (player, it_redcard, it_redskull) ? line : NULL;
+      case 136: case 137:
+	return P_HasKey (player, it_yellowcard, it_yellowskull) ? line : NULL;
+
+      // the other switches and buttons
+      case 7: case 9: case 14: case 15: case 18: case 20: case 21: case 23:
+      case 29: case 41: case 71: case 49: case 50: case 55: case 101:
+      case 102: case 103: case 111: case 112: case 113: case 122: case 127:
+      case 131: case 140:
+      case 42: case 43: case 45: case 60: case 61: case 62: case 63: case 64:
+      case 65: case 66: case 67: case 68: case 69: case 70: case 114:
+      case 115: case 116: case 123: case 132: case 138: case 139:
+	return line;
+
+      // walked over, shot, or nothing at all
+      default:
+	return NULL;
+    }
+}
+
+//
 // P_UseLines
 // Looks for special lines in front of the player to activate.
 //

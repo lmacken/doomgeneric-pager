@@ -11,6 +11,9 @@
 //                      have (default 0). In G_BuildTiccmd, so it is part of
 //                      the player's input and demos and net games work as
 //                      ever.
+//   -autouse <0|1>     open the door or press the switch the player walks
+//                      up to: not exits, and not without the key (default
+//                      0). In G_BuildTiccmd too, with P_AutoUseLine.
 //
 //   -features <file>   remember what is changed in the menu in this file.
 //                      What it holds wins over the options above.
@@ -30,6 +33,7 @@ static const char *const off_on[] = { "OFF", "ON" };
 pgx_t pgx[PGX_COUNT] =
 {
     { "alwaysrun", "ALWAYS RUN",     "RUN WITHOUT A RUN KEY",          0, 1, off_on },
+    { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 0, 1, off_on },
 };
 
 static const char *features_file;

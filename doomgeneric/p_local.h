@@ -233,6 +233,9 @@ boolean P_ChangeSector (sector_t* sector, boolean crunch);
 
 extern mobj_t*	linetarget;	// who got hit (or NULL)
 
+// Pager extras: the line Use would work on now, if using it is wanted
+line_t*	P_AutoUseLine (player_t* player, boolean* door);
+
 fixed_t
 P_AimLineAttack
 ( mobj_t*	t1,

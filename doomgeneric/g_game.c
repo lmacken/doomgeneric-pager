@@ -319,6 +319,69 @@ static int G_NextWeapon(int direction)
 }
 
 //
+// G_AutoUse
+// Pager extras: should this tic press Use for the player? It does when
+// there is a shut door or an unpressed switch right in front of him
+// (P_AutoUseLine). The press is part of his input like any other, so it
+// is recorded in demos and sent in net games.
+//
+// The game runs the press a tic or two after the look that decided on it
+// (several tics in a net game), and nothing here can change that: a player
+// who dies in between gets the press as the one that brings him back.
+//
+#define AUTOUSE_WAIT	10	// tics before the next press: a second one
+				// while the door is still on its way up
+				// would send it down again
+
+static boolean G_AutoUse (void)
+{
+    static int		wait;
+    static line_t*	pressed;	// the switch pressed, while still faced
+    player_t*		player = &players[consoleplayer];
+    boolean		door;
+    line_t*		line;
+
+    if (wait > 0)
+    {
+	wait--;
+	return false;
+    }
+
+    // Not in a level, or not alive in it: nothing is faced any more
+    if (gamestate != GS_LEVEL || demoplayback
+	|| player->playerstate != PST_LIVE || !player->mo)
+    {
+	pressed = NULL;
+	return false;
+    }
+
+    // Paused, or looking at a menu or the map: nothing is pressed, and
+    // the switch pressed before is still the one pressed
+    if (paused || menuactive || automapactive)
+	return false;
+
+    line = P_AutoUseLine (player, &door);
+
+    // A door is opened whenever it is found shut. A switch is pressed
+    // once: again only after the player has looked away from it.
+    if (line == NULL || (!door && line == pressed))
+    {
+	if (line == NULL)
+	    pressed = NULL;
+	return false;
+    }
+
+    pressed = door ? NULL : line;
+
+    // Two players of a net game who walk up to one door each see it shut
+    // and each press: the second press shuts what the first opened, and
+    // they would go on like that. Each waits a different time before the
+    // next try, so that one of them opens it and the others find it open.
+    wait = AUTOUSE_WAIT + (netgame ? 9 * consoleplayer : 0);
+    return true;
+}
+
+//
 // G_BuildTiccmd
 // Builds a ticcmd from all of the available inputs
 // or reads it from the demo buffer. 
@@ -450,6 +513,10 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
 	// clear double clicks if hit use button 
 	dclicks = 0;                   
     } 
+    else if (pgx_autouse && G_AutoUse ())
+    {
+	cmd->buttons |= BT_USE;
+    }
 
     // If the previous or next weapon button is pressed, the
     // next_weapon variable is set to change weapons when

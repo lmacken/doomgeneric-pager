@@ -12,6 +12,7 @@
 typedef enum
 {
     PGX_ALWAYSRUN,
+    PGX_AUTOUSE,
     PGX_COUNT
 } pgx_id_t;
 
@@ -28,6 +29,7 @@ typedef struct
 extern pgx_t pgx[PGX_COUNT];
 
 #define pgx_alwaysrun   (pgx[PGX_ALWAYSRUN].value)
+#define pgx_autouse     (pgx[PGX_AUTOUSE].value)
 
 // Defaults, then the command line, then the -features file.
 void PGX_Init (void);
