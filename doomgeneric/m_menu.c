@@ -57,6 +57,7 @@
 #include "sounds.h"
 
 #include "m_menu.h"
+#include "pager_extras.h"
 
 
 extern patch_t*		hu_font[HU_FONTSIZE];
@@ -211,6 +212,9 @@ void M_DrawReadThis2(void);
 void M_DrawNewGame(void);
 void M_DrawEpisode(void);
 void M_DrawOptions(void);
+void M_Extras(int choice);
+void M_ChangeExtra(int choice);
+void M_DrawExtras(void);
 void M_DrawSound(void);
 void M_DrawLoad(void);
 void M_DrawSave(void);
@@ -343,6 +347,7 @@ enum
     mousesens,
     option_empty2,
     soundvol,
+    extras,     // Pager extras: a page of its own (no title art: text)
     opt_end
 } options_e;
 
@@ -355,7 +360,8 @@ menuitem_t OptionsMenu[]=
     {-1,"",0,'\0'},
     {2,"M_MSENS",	M_ChangeSensitivity,'m'},
     {-1,"",0,'\0'},
-    {1,"M_SVOL",	M_Sound,'s'}
+    {1,"M_SVOL",	M_Sound,'s'},
+    {1,"",		M_Extras,'p'}
 };
 
 menu_t  OptionsDef =
@@ -365,6 +371,25 @@ menu_t  OptionsDef =
     OptionsMenu,
     M_DrawOptions,
     60,37,
+    0
+};
+
+//
+// PAGER EXTRAS (pager_extras.c): a row for each setting, left and right
+// or select to change it
+//
+menuitem_t ExtrasMenu[PGX_COUNT]=
+{
+    {2,"",M_ChangeExtra,'r'}
+};
+
+menu_t  ExtrasDef =
+{
+    PGX_COUNT,
+    &OptionsDef,
+    ExtrasMenu,
+    M_DrawExtras,
+    64,40,
     0
 };
 
@@ -1010,6 +1035,42 @@ void M_DrawOptions(void)
 
     M_DrawThermo(OptionsDef.x,OptionsDef.y+LINEHEIGHT*(scrnsize+1),
 		 9,screenSize);
+
+    M_WriteText(OptionsDef.x, OptionsDef.y + LINEHEIGHT * extras + 4,
+                "PAGER EXTRAS ...");
+}
+
+//
+// Pager extras
+//
+void M_DrawExtras(void)
+{
+    char *title = "PAGER EXTRAS";
+    char *help = (char *) pgx[itemOn].help;
+    int i;
+
+    M_WriteText(160 - M_StringWidth(title) / 2, 20, title);
+
+    for (i = 0; i < PGX_COUNT; i++)
+    {
+        int y = ExtrasDef.y + LINEHEIGHT * i + 4;
+
+        M_WriteText(ExtrasDef.x, y, (char *) pgx[i].label);
+        M_WriteText(ExtrasDef.x + 150, y, (char *) pgx[i].states[pgx[i].value]);
+    }
+
+    M_WriteText(160 - M_StringWidth(help) / 2, 162, help);
+}
+
+void M_Extras(int choice)
+{
+    M_SetupNextMenu(&ExtrasDef);
+}
+
+// choice: 0 left, 1 right (or select)
+void M_ChangeExtra(int choice)
+{
+    PGX_Change((pgx_id_t) itemOn, choice);
 }
 
 void M_Options(int choice)

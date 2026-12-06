@@ -68,6 +68,7 @@
 // SKY handling - still the wrong place.
 #include "r_data.h"
 #include "r_sky.h"
+#include "pager_extras.h"
 
 
 
@@ -348,6 +349,11 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
          || joybspeed >= MAX_JOY_BUTTONS
          || gamekeydown[key_speed] 
          || joybuttons[joybspeed];
+
+    // Pager extras: run all the time; a run key, where there is one,
+    // then walks
+    if (pgx_alwaysrun)
+	speed = !speed;
  
     forward = side = 0;
     

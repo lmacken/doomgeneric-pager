@@ -73,6 +73,7 @@
 #include "statdump.h"
 
 #include "d_main.h"
+#include "pager_extras.h"
 
 //
 // D-DoomLoop()
@@ -1793,6 +1794,8 @@ void D_DoomMain (void)
 
     DEH_printf("\nP_Init: Init Playloop state.\n");
     P_Init ();
+
+    PGX_Init ();	// Pager extras and their options (pager_extras.c)
 
     DEH_printf("S_Init: Setting up sound.\n");
 

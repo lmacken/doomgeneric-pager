@@ -1,0 +1,39 @@
+//
+// pager_extras.h - conveniences for playing on the Pager, each of which the
+// player can switch in the Options menu ("Pager extras") or on the command
+// line. See pager_extras.c.
+//
+
+#ifndef __PAGER_EXTRAS__
+#define __PAGER_EXTRAS__
+
+#include "doomtype.h"
+
+typedef enum
+{
+    PGX_ALWAYSRUN,
+    PGX_COUNT
+} pgx_id_t;
+
+typedef struct
+{
+    const char *name;           // -<name> <value>, and the key in the file
+    const char *label;          // in the menu
+    const char *help;           // one line under the menu
+    int value;
+    int max;                    // values are 0..max
+    const char *const *states;  // what the menu calls each value
+} pgx_t;
+
+extern pgx_t pgx[PGX_COUNT];
+
+#define pgx_alwaysrun   (pgx[PGX_ALWAYSRUN].value)
+
+// Defaults, then the command line, then the -features file.
+void PGX_Init (void);
+
+// The menu: step a setting up (dir 1) or down (dir 0), wrapping; remembers
+// it in the -features file if there is one.
+void PGX_Change (pgx_id_t id, int dir);
+
+#endif
