@@ -16,6 +16,8 @@ typedef enum
     PGX_AUTOSAVE,
     PGX_SECRETS,
     PGX_CROSSHAIR,
+    PGX_VIBRATE,
+    PGX_LEDS,
     PGX_COUNT
 } pgx_id_t;
 
@@ -36,6 +38,8 @@ extern pgx_t pgx[PGX_COUNT];
 #define pgx_autosave    (pgx[PGX_AUTOSAVE].value)
 #define pgx_secrets     (pgx[PGX_SECRETS].value)
 #define pgx_crosshair   (pgx[PGX_CROSSHAIR].value)   // 1 on, 2 shows a target
+#define pgx_vibrate     (pgx[PGX_VIBRATE].value)     // 1 hits, 2 guns and pickups too
+#define pgx_leds        (pgx[PGX_LEDS].value)
 
 // Defaults, then the command line, then the -features file.
 void PGX_Init (void);
@@ -43,6 +47,16 @@ void PGX_Init (void);
 // The menu: step a setting up (dir 1) or down (dir 0), wrapping; remembers
 // it in the -features file if there is one.
 void PGX_Change (pgx_id_t id, int dir);
+
+// Things that happened to the player at the console. Each does nothing
+// when its setting is off, or while a demo plays.
+void PGX_Damage (int damage);
+void PGX_Fire (int ms);         // a weapon went off; ms is how hard
+void PGX_Pickup (void);
+
+// The motor off and the lights as found, at once, for when the game is
+// killed: safe in a signal handler.
+void PGX_Reset (void);
 
 // Draw the crosshair over the view just rendered.
 void PGX_DrawCrosshair (void);

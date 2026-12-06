@@ -12,6 +12,7 @@
 #include "d_loop.h"      // gametic, for the -fpslog tic histogram
 #include "i_video.h"     // SCREENWIDTH / SCREENHEIGHT: the game buffer
 #include "pager_blit.h"  // game buffer -> panel image
+#include "pager_extras.h" // PGX_Reset: motor and lights, when killed
 
 // XXX: HACK
 // Linux's input-event-codes.h and doomkeys.h have many collisions.
@@ -207,6 +208,8 @@ static int fbIs16Bit = 0; // 1 if framebuffer is 16-bit RGB565
 
 // Cleanup function for signal handling
 static void cleanup_and_exit(int sig) {
+	// Pager extras: the vibration motor off, the D-pad lights as found
+	PGX_Reset();
 	// Restore text mode if we switched to graphics mode
 	if (ttyFd >= 0) {
 		ioctl(ttyFd, KDSETMODE, KD_TEXT);

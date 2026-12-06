@@ -38,6 +38,7 @@
 #include "s_sound.h"
 
 #include "p_inter.h"
+#include "pager_extras.h"
 
 
 #define BONUSADD	6
@@ -655,7 +656,10 @@ P_TouchSpecialThing
     P_RemoveMobj (special);
     player->bonuscount += BONUSADD;
     if (player == &players[consoleplayer])
+    {
 	S_StartSound (NULL, sound);
+	PGX_Pickup ();		// Pager extras: the motor
+    }
 }
 
 
@@ -884,7 +888,10 @@ P_DamageMobj
 	temp = damage < 100 ? damage : 100;
 
 	if (player == &players[consoleplayer])
+	{
 	    I_Tactile (40,10,40+temp*2);
+	    PGX_Damage (damage);	// Pager extras: motor and lights
+	}
     }
     
     // do the damage	

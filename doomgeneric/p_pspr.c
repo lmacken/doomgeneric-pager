@@ -34,6 +34,14 @@
 #include "sounds.h"
 
 #include "p_pspr.h"
+#include "pager_extras.h"
+
+// Pager extras: the player at the console feels his own gun go off
+static void Recoil (player_t* player, int ms)
+{
+    if (player == &players[consoleplayer])
+	PGX_Fire (ms);
+}
 
 #define LOWERSPEED		FRACUNIT*6
 #define RAISESPEED		FRACUNIT*6
@@ -477,6 +485,7 @@ A_Punch
     // turn to face target
     if (linetarget)
     {
+	Recoil (player, 60);
 	S_StartSound (player->mo, sfx_punch);
 	player->mo->angle = R_PointToAngle2 (player->mo->x,
 					     player->mo->y,
@@ -512,6 +521,7 @@ A_Saw
 	return;
     }
     S_StartSound (player->mo, sfx_sawhit);
+    Recoil (player, 30);
 	
     // turn to face target
     angle = R_PointToAngle2 (player->mo->x, player->mo->y,
@@ -562,6 +572,7 @@ A_FireMissile
 {
     DecreaseAmmo(player, weaponinfo[player->readyweapon].ammo, 1);
     P_SpawnPlayerMissile (player->mo, MT_ROCKET);
+    Recoil (player, 110);
 }
 
 
@@ -576,6 +587,7 @@ A_FireBFG
     DecreaseAmmo(player, weaponinfo[player->readyweapon].ammo, 
                  deh_bfg_cells_per_shot);
     P_SpawnPlayerMissile (player->mo, MT_BFG);
+    Recoil (player, 250);
 }
 
 
@@ -595,6 +607,7 @@ A_FirePlasma
 		  weaponinfo[player->readyweapon].flashstate+(P_Random ()&1) );
 
     P_SpawnPlayerMissile (player->mo, MT_PLASMA);
+    Recoil (player, 30);
 }
 
 
@@ -658,6 +671,7 @@ A_FirePistol
   pspdef_t*	psp ) 
 {
     S_StartSound (player->mo, sfx_pistol);
+    Recoil (player, 45);
 
     P_SetMobjState (player->mo, S_PLAY_ATK2);
     DecreaseAmmo(player, weaponinfo[player->readyweapon].ammo, 1);
@@ -682,6 +696,7 @@ A_FireShotgun
     int		i;
 	
     S_StartSound (player->mo, sfx_shotgn);
+    Recoil (player, 90);
     P_SetMobjState (player->mo, S_PLAY_ATK2);
 
     DecreaseAmmo(player, weaponinfo[player->readyweapon].ammo, 1);
@@ -712,6 +727,7 @@ A_FireShotgun2
 		
 	
     S_StartSound (player->mo, sfx_dshtgn);
+    Recoil (player, 140);
     P_SetMobjState (player->mo, S_PLAY_ATK2);
 
     DecreaseAmmo(player, weaponinfo[player->readyweapon].ammo, 2);
@@ -744,6 +760,7 @@ A_FireCGun
   pspdef_t*	psp ) 
 {
     S_StartSound (player->mo, sfx_pistol);
+    Recoil (player, 35);
 
     if (!player->ammo[weaponinfo[player->readyweapon].ammo])
 	return;
