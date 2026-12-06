@@ -290,6 +290,10 @@ void I_InitGraphics (void)
 
     /* Allocate screen to draw to */
 	I_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on
+	// The first screen wipe starts from this buffer as it is, before
+	// anything has been drawn into it: make that black, not whatever
+	// the memory held.
+	memset (I_VideoBuffer, 0, SCREENWIDTH * SCREENHEIGHT);
 
 	screenvisible = true;
 
