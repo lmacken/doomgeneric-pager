@@ -241,6 +241,10 @@ void I_InitTimidityConfig(void);
 extern sound_module_t DG_sound_module;
 extern music_module_t DG_music_module;
 #endif
+#ifdef FEATURE_PAGER_SOUND
+extern sound_module_t pager_sound_module;   // i_pagersound.c (buzzer ALSA PCM)
+extern music_module_t pager_music_module;   // pulse synth or OPL, same stream
+#endif
 extern sound_module_t sound_pcsound_module;
 extern music_module_t music_opl_module;
 

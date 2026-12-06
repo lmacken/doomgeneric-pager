@@ -24,6 +24,12 @@
 #include "i_swap.h"
 #include "midifile.h"
 
+// Pager: no SDL here. MIDI files are big-endian; every target of this
+// tree is little-endian.
+
+#define SDL_SwapBE16(x) ((uint16_t) ((((x) & 0xff) << 8) | (((x) >> 8) & 0xff)))
+#define SDL_SwapBE32(x) ((uint32_t) __builtin_bswap32(x))
+
 #define HEADER_CHUNK_ID "MThd"
 #define TRACK_CHUNK_ID  "MTrk"
 #define MAX_BUFFER_SIZE 0x10000

@@ -185,6 +185,15 @@ SRC_NET = net_packet.o net_io.o net_socket.o net_client.o net_server.o net_loop.
 # Pager hardware interface
 SRC_PAGER = i_buzzer.o pager_blit.o
 
+# Sound effects and music through the buzzer's ALSA PCM (firmware 2.1.0+):
+# i_pagersound.c, and behind it Chocolate Doom's OPL music player on a
+# software OPL2. Falls back to silence at runtime when the device is absent.
+# Disable with NO_PAGER_SOUND=1
+ifndef NO_PAGER_SOUND
+CFLAGS+=-DFEATURE_PAGER_SOUND
+SRC_PAGER += i_pagersound.o i_oplmusic.o midifile.o opl_pager.o opl_queue.o dbopl.o
+endif
+
 # HEADLESS=1 : swap the framebuffer/evdev backend for one that needs no
 # hardware, runs on a virtual clock and dumps frames as PPM. For checking
 # rendering under qemu-user. See doomgeneric_headless.c.

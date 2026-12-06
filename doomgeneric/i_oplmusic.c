@@ -32,6 +32,15 @@
 #include "z_zone.h"
 
 #include "opl.h"
+
+// Pager: doomgeneric's i_sound.h predates this. The driver version selects
+// between DMX's voice allocation quirks; v1.9 is what the IWADs shipped with.
+
+typedef enum {
+    opl_doom1_1_666,    // Doom 1 v1.666
+    opl_doom2_1_666,    // Doom 2 v1.666, Hexen, Heretic
+    opl_doom_1_9        // Doom v1.9, Strife
+} opl_driver_ver_t;
 #include "midifile.h"
 
 // #define OPL_MIDI_DEBUG
@@ -353,6 +362,10 @@ static unsigned int last_perc_count;
 
 char *snd_dmxoption = "";
 int opl_io_port = 0x388;
+
+// Pager: semitones added to every melodic note (see FrequencyForVoice).
+
+int opl_transpose = 0;
 
 // If true, OPL sound channels are reversed to their correct arrangement
 // (as intended by the MIDI standard) rather than the backwards one
@@ -867,6 +880,11 @@ static unsigned int FrequencyForVoice(opl_voice_t *voice)
     if ((SHORT(voice->current_instr->flags) & GENMIDI_FLAG_FIXED) == 0)
     {
         note += (signed short) SHORT(gm_voice->base_note_offset);
+
+        // Pager: shift melodic notes towards the band the buzzer can
+        // radiate (-mustranspose). Percussion patches are fixed-note.
+
+        note += opl_transpose;
     }
 
     // Avoid possible overflow due to base note offset:
@@ -1760,7 +1778,8 @@ static boolean I_OPL_InitMusic(void)
     char *dmxoption;
     opl_init_result_t chip_type;
 
-    OPL_SetSampleRate(snd_samplerate);
+    // (Pager: the mixer in i_pagersound.c has already called
+    // OPL_SetSampleRate with the rate of its own stream.)
 
     chip_type = OPL_Init(opl_io_port);
     if (chip_type == OPL_INIT_NONE)

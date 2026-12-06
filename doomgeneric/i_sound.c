@@ -76,6 +76,9 @@ static sound_module_t *sound_modules[] =
     #ifdef FEATURE_SOUND
     &DG_sound_module,
     #endif
+    #ifdef FEATURE_PAGER_SOUND
+    &pager_sound_module,
+    #endif
     NULL,
 };
 
@@ -133,6 +136,9 @@ static void InitMusicModule(void)
 #ifdef FEATURE_SOUND
     music_module = &DG_music_module;
 #endif /* FEATURE_SOUND */
+#ifdef FEATURE_PAGER_SOUND
+    music_module = &pager_music_module;
+#endif
 }
 
 //

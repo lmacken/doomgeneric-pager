@@ -1795,6 +1795,20 @@ void D_DoomMain (void)
     P_Init ();
 
     DEH_printf("S_Init: Setting up sound.\n");
+
+    //!
+    // @arg <n>
+    //
+    // Start with both volume sliders at n (0-15). This port reads no
+    // configuration file, so without it they start at 8 every time.
+    //
+    p = M_CheckParmWithArgs("-gamevol", 1);
+    if (p)
+    {
+        int v = atoi(myargv[p + 1]);
+        sfxVolume = musicVolume = v < 0 ? 0 : v > 15 ? 15 : v;
+    }
+
     S_Init (sfxVolume * 8, musicVolume * 8);
 
     DEH_printf("D_CheckNetGame: Checking network game status.\n");
