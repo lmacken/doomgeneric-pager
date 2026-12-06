@@ -15,6 +15,7 @@ typedef enum
     PGX_AUTOUSE,
     PGX_AUTOSAVE,
     PGX_SECRETS,
+    PGX_CROSSHAIR,
     PGX_COUNT
 } pgx_id_t;
 
@@ -34,6 +35,7 @@ extern pgx_t pgx[PGX_COUNT];
 #define pgx_autouse     (pgx[PGX_AUTOUSE].value)
 #define pgx_autosave    (pgx[PGX_AUTOSAVE].value)
 #define pgx_secrets     (pgx[PGX_SECRETS].value)
+#define pgx_crosshair   (pgx[PGX_CROSSHAIR].value)   // 1 on, 2 shows a target
 
 // Defaults, then the command line, then the -features file.
 void PGX_Init (void);
@@ -41,5 +43,8 @@ void PGX_Init (void);
 // The menu: step a setting up (dir 1) or down (dir 0), wrapping; remembers
 // it in the -features file if there is one.
 void PGX_Change (pgx_id_t id, int dir);
+
+// Draw the crosshair over the view just rendered.
+void PGX_DrawCrosshair (void);
 
 #endif

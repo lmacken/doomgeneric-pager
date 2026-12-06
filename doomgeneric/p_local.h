@@ -232,6 +232,7 @@ void 	P_UseLines (player_t* player);
 boolean P_ChangeSector (sector_t* sector, boolean crunch);
 
 extern mobj_t*	linetarget;	// who got hit (or NULL)
+extern fixed_t	attackrange;	// of the last attack aimed or made
 
 // Pager extras: the line Use would work on now, if using it is wanted
 line_t*	P_AutoUseLine (player_t* player, boolean* door);

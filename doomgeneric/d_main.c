@@ -263,6 +263,7 @@ void D_Display (void)
     if (gamestate == GS_LEVEL && !automapactive && gametic)
     {
     	R_RenderPlayerView (&players[displayplayer]);
+	PGX_DrawCrosshair ();   // Pager extras
 	ST_DrawHud ();          // -sbar hud: numbers over the view
     }
 
