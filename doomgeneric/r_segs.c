@@ -254,6 +254,11 @@ void R_RenderSegLoop (void)
 	{
 	    // calculate texture offset
 	    angle = (rw_centerangle + xtoviewangle[rw_x])>>ANGLETOFINESHIFT;
+	    // The sum can come to a quarter turn or a hair more: 4096, one
+	    // past the end of the table (vanilla read what the linker had put
+	    // behind it). The table spans exactly one period of the tangent,
+	    // so wrapping the index gives the value that belongs there.
+	    angle &= FINEANGLES/2 - 1;
 	    texturecolumn = rw_offset-FixedMul(finetangent[angle],rw_distance);
 	    texturecolumn >>= FRACBITS;
 	    // calculate lighting
