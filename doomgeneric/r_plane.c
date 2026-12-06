@@ -522,6 +522,7 @@ void R_DrawPlanes (void)
     int			stop;
     int			angle;
     int                 lumpnum;
+    const angle_t*	skyangle;
 				
 #ifdef RANGECHECK
     if (ds_p - drawsegs > MAXDRAWSEGS)
@@ -560,6 +561,7 @@ void R_DrawPlanes (void)
 	    //  by INVUL inverse mapping.
 	    dc_colormap = colormaps;
 	    dc_texturemid = skytexturemid;
+	    skyangle = r_skymode == SKY_LINEAR ? linearskyangle : xtoviewangle;
 	    for (x=pl->minx ; x <= pl->maxx ; x++)
 	    {
 		dc_yl = pl->top[x];
@@ -567,7 +569,13 @@ void R_DrawPlanes (void)
 
 		if (dc_yl <= dc_yh)
 		{
-		    angle = (viewangle + xtoviewangle[x])>>ANGLETOSKYSHIFT;
+		    // a distant cylinder: taller towards the edges, by what
+		    // the perspective does to a wall at this column's angle
+		    if (r_skymode == SKY_CYLINDER)
+			dc_iscale = FixedMul (pspriteyiscale,
+			    finecosine[xtoviewangle[x]>>ANGLETOFINESHIFT]);
+
+		    angle = (viewangle + skyangle[x])>>ANGLETOSKYSHIFT;
 		    dc_x = x;
 		    dc_source = R_GetColumn(skytexture, angle);
 		    colfunc ();

@@ -23,6 +23,8 @@
 
 
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <math.h>
 
 
@@ -35,6 +37,7 @@
 #include "r_local.h"
 #include "r_sky.h"
 #include "pager_opts.h"  // PAGER: function attributes
+#include "i_system.h"
 #include "i_timer.h"
 #include "m_argv.h"
 #include "doomstat.h"
@@ -165,6 +168,10 @@ int			viewangletox[FINEANGLES/2];
 // to the lowest viewangle that maps back to x ranges
 // from clipangle to -clipangle.
 angle_t			xtoviewangle[SCREENWIDTH+1];
+
+// The angle of each column for a sky drawn at one scale (r_sky.h)
+angle_t			linearskyangle[SCREENWIDTH+1];
+r_skymode_t		r_skymode = SKY_LINEAR;
 
 lighttable_t*		scalelight[LIGHTLEVELS][MAXLIGHTSCALE];
 lighttable_t*		scalelightfixed[MAXLIGHTSCALE];
@@ -659,6 +666,13 @@ void R_InitTextureMapping (void)
 	while (viewangletox[i]>x)
 	    i++;
 	xtoviewangle[x] = (i<<ANGLETOFINESHIFT)-ANG90;
+
+	// For a sky at one scale: 90 degrees of it across the width that
+	// DOOM's own 90 degree view takes up here, so tan(fov/2) * 90
+	// degrees across the whole view (the scale the other ports use).
+	linearskyangle[x] = (angle_t) (int) ((int64_t) (viewwidth - 2*x)
+	    * finetangent[FINEANGLES/4+fieldofview/2] * (ANG90 >> FRACBITS)
+	    / (2 * viewwidth));
     }
     
     // Take out the fencepost cases from viewangletox.
@@ -935,6 +949,30 @@ void R_Init (void)
 
     printf ("R_Init: field of view %d degrees\n",
             (fieldofview * 360 + FINEANGLES/2) / FINEANGLES);
+
+    //!
+    // @arg <mode>
+    //
+    // How the sky is projected: linear (default: one scale all the way
+    // across), vanilla (through the walls' perspective, which stretches
+    // it sideways towards the edges of the view) or cyl (the inside of a
+    // distant cylinder). See r_sky.h.
+    //
+    p = M_CheckParmWithArgs ("-sky", 1);
+
+    if (p)
+    {
+	if (!strcasecmp (myargv[p+1], "linear"))
+	    r_skymode = SKY_LINEAR;
+	else if (!strcasecmp (myargv[p+1], "cyl")
+	         || !strcasecmp (myargv[p+1], "cylinder"))
+	    r_skymode = SKY_CYLINDER;
+	else if (!strcasecmp (myargv[p+1], "vanilla"))
+	    r_skymode = SKY_VANILLA;
+	else
+	    I_Error ("-sky: unknown mode '%s' (vanilla, linear, cyl)",
+	             myargv[p+1]);
+    }
 
     R_InitData ();
     printf (".");
