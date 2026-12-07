@@ -66,6 +66,7 @@ planefunction_t		ceilingfunc;
 #define VISPLANE_MERGE_THRESHOLD  8
 
 visplane_t		visplanes[MAXVISPLANES_POOL];
+const int		maxvisplanes = MAXVISPLANES_POOL;
 static int		visplane_limit = MAXVISPLANES_DEFAULT;
 static int		visplane_peak = 0;
 static int		visplane_merges = 0;
@@ -80,6 +81,8 @@ static int		visplane_expansions = 0;
 // in SIGIL (its sixth map).
 #define MAXVISPLANES	1024
 visplane_t		visplanes[MAXVISPLANES];
+// for the test backend, which reports how many were in use (-stats)
+const int		maxvisplanes = MAXVISPLANES;
 
 #endif
 

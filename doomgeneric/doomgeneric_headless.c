@@ -48,6 +48,13 @@
  *                    now and then the map, the screen size, the detail
  *                    level. To see what breaks. Needs a game to play
  *                    (-warp): on the title screen any key opens the menu.
+ *   -sweep [N]       put the camera where each thing of the level stood
+ *                    when it started, one after the other, and look in N
+ *                    directions (default 8) from each, one per tic; exit
+ *                    when all have been seen. With -stats this tells what
+ *                    a map asks of the renderer's tables, from places a
+ *                    player can stand. The player cannot be hurt. Use it
+ *                    with -warp and -nointerp.
  *
  * A summary line ("headless: end ...") is printed however the game exits,
  * including through I_Error, which is how a -timedemo ends.
@@ -133,12 +140,18 @@ static int monkey;
 static uint32_t monkey_rng;
 static int monkey_tic = 4;	// leave the first tics alone
 
+// -sweep
+static int sweeping, sweep_angles = 8;
+static fixed_t *sweep_x, *sweep_y;
+static int sweep_spots, sweep_at, sweep_level = -1;
+
 static int ended;
 
 // the renderer's tables (r_plane.c, r_things.c) and the index of the
 // random numbers the game itself draws (m_random.c)
 extern visplane_t visplanes[];
 extern visplane_t *lastvisplane;
+extern const int maxvisplanes;
 extern vissprite_t *vissprite_p;
 extern int prndindex;
 
@@ -326,7 +339,8 @@ static void report(void)
 	if (stats) {
 		printf("stat frames %d tics %d same_tic %d skipped_tics %d\n",
 		       frame_no, gametic, frames_same_tic, frames_skipped_tics);
-		printf("stat visplanes %d at %d\n", hi_visplanes.v, hi_visplanes.tic);
+		printf("stat visplanes %d at %d of %d\n", hi_visplanes.v, hi_visplanes.tic,
+		       maxvisplanes);
 		printf("stat drawsegs %d at %d of %d\n", hi_drawsegs.v,
 		       hi_drawsegs.tic, MAXDRAWSEGS);
 		printf("stat vissprites %d at %d of %d\n", hi_vissprites.v,
@@ -370,6 +384,13 @@ void DG_Init(void)
 	}
 	stats = M_CheckParm("-stats") > 0;
 	marks = M_CheckParm("-marks") > 0;
+	if ((p = M_CheckParm("-sweep"))) {
+		sweeping = 1;
+		if (p + 1 < myargc && myargv[p + 1][0] != '-')
+			sweep_angles = atoi(myargv[p + 1]);
+		if (sweep_angles < 1)
+			sweep_angles = 1;
+	}
 	if ((p = M_CheckParmWithArgs("-monkey", 1))) {
 		monkey = 1;
 		monkey_rng = (uint32_t)strtoul(myargv[p + 1], NULL, 10) * 2654435761u + 1;
@@ -617,12 +638,62 @@ void DG_SetWindowTitle(const char *title)
 	(void)title;
 }
 
+// The sweep: before each tic, the player is set down on the next spot.
+static void sweep_step(void)
+{
+	player_t *pl = &players[consoleplayer];
+	mobj_t *mo = pl->mo;
+	thinker_t *th;
+	int spot, level = gameepisode * 100 + gamemap;
+
+	if (gamestate != GS_LEVEL || !mo)
+		return;
+	if (level != sweep_level) {		// a level has started: where is everything?
+		sweep_level = level;
+		sweep_spots = sweep_at = 0;
+		for (th = thinkercap.next; th != &thinkercap; th = th->next)
+			if (th->function.acp1 == (actionf_p1)P_MobjThinker)
+				sweep_spots++;
+		sweep_x = realloc(sweep_x, sweep_spots * sizeof(fixed_t));
+		sweep_y = realloc(sweep_y, sweep_spots * sizeof(fixed_t));
+		sweep_spots = 0;
+		for (th = thinkercap.next; th != &thinkercap; th = th->next)
+			if (th->function.acp1 == (actionf_p1)P_MobjThinker) {
+				sweep_x[sweep_spots] = ((mobj_t *)th)->x;
+				sweep_y[sweep_spots++] = ((mobj_t *)th)->y;
+			}
+	}
+	spot = sweep_at / sweep_angles;
+	if (spot >= sweep_spots) {
+		printf("sweep %d spots %d directions\n", sweep_spots, sweep_angles);
+		printf("headless: done at tic %d after %d frames\n", gametic, frame_no);
+		fflush(stdout);
+		exit(0);
+	}
+	P_UnsetThingPosition(mo);
+	mo->x = sweep_x[spot];
+	mo->y = sweep_y[spot];
+	P_SetThingPosition(mo);
+	mo->floorz = mo->subsector->sector->floorheight;
+	mo->ceilingz = mo->subsector->sector->ceilingheight;
+	mo->z = mo->floorz;
+	mo->momx = mo->momy = mo->momz = 0;
+	mo->angle = (angle_t)(((uint64_t)(sweep_at % sweep_angles) << 32) / sweep_angles);
+	pl->viewz = mo->z + pl->viewheight;
+	pl->cheats |= CF_GODMODE;
+	pl->health = mo->health = 100;
+	sweep_at++;
+}
+
 int main(int argc, char **argv)
 {
 	doomgeneric_Create(argc, argv);
 
-	for (;;)
+	for (;;) {
+		if (sweeping)
+			sweep_step();
 		doomgeneric_Tick();
+	}
 
 	return 0;
 }
