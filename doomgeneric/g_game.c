@@ -28,6 +28,9 @@
 
 #include "deh_main.h"
 #include "deh_misc.h"
+#ifdef FEATURE_DEHACKED
+#include "deh_bexpars.h"
+#endif
 
 #include "z_zone.h"
 #include "f_finale.h"
@@ -1556,6 +1559,26 @@ void G_SecretExitLevel (void)
 } 
  
 // Is the map that is being played one of the IWAD's own?
+// The par time that a DEHACKED patch gives the map that was played (its
+// [PARS] section), in seconds; 0 when none does.
+static int G_PatchedPar (void)
+{
+#ifdef FEATURE_DEHACKED
+    if (gamemode == commercial)
+    {
+	if (gamemap >= 1 && gamemap <= 32)
+	    return bex_cpars[gamemap-1];
+    }
+    else if (gameepisode >= 1 && gameepisode <= 6
+	  && gamemap >= 1 && gamemap <= 9)
+    {
+	return bex_pars[gameepisode][gamemap];
+    }
+#endif
+
+    return 0;
+}
+
 static boolean G_MapOfIWAD (void)
 {
     char	name[9];
@@ -1738,12 +1761,15 @@ void G_DoCompleted (void)
     // for statcheck regression testing.
     //
     // The par times are those of the game's own maps. Another map in the
-    // place of one has no par time unless its WAD gives one (UMAPINFO) or
-    // the WAD is one whose times are known here: none is shown then.
+    // place of one has no par time unless its WAD gives one (UMAPINFO, or
+    // the [PARS] of a DEHACKED patch) or the WAD is one whose times are
+    // known here: none is shown then, as none is for Episode 4.
     wminfo.haspar = true;
 
     if (gamemapinfo != NULL && gamemapinfo->partime > 0)
 	wminfo.partime = TICRATE*gamemapinfo->partime;
+    else if (G_PatchedPar() > 0)
+	wminfo.partime = TICRATE*G_PatchedPar();
     else if (gamemission == pack_nerve && gamemap <= 9)
 	wminfo.partime = TICRATE*npars[gamemap-1];
     else if (gamemapinfo != NULL && !G_MapOfIWAD()
@@ -1759,7 +1785,10 @@ void G_DoCompleted (void)
     else if ((gameepisode == 5 && haved1e5) || (gameepisode == 6 && haved1e6))
 	wminfo.partime = TICRATE*sigilpars[gameepisode-5][gamemap];
     else
+    {
         wminfo.partime = TICRATE*cpars[gamemap];
+	wminfo.haspar = false;
+    }
 
     wminfo.pnum = consoleplayer; 
  
@@ -2232,9 +2261,11 @@ G_InitNew
 
     gamesky = R_TextureNumForName(skytexturename);
 
-    // In SIGIL II the spider mastermind has three times its hit points
-    // (as in Crispy Doom). The WAD says so in a DEHACKED lump, which is
-    // not read here.
+    // In SIGIL II the spider mastermind has three times its hit points,
+    // in Episode 6 alone (as in Crispy Doom). The WAD says so in a
+    // DEHACKED patch, which gives them to every spider mastermind: where
+    // the patch is read this keeps DOOM's 3000 for the others, and where
+    // it is not, this is where the 9000 come from.
     if (haved1e6)
     {
         mobjinfo[MT_SPIDER].spawnhealth = episode == 6 ? 9000 : 3000;

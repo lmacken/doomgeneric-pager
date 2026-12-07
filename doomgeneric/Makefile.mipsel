@@ -194,6 +194,20 @@ ifdef EXTRA_CFLAGS
 CFLAGS+=$(EXTRA_CFLAGS)
 endif
 
+# DEHACKED=1 (the default): read DEHACKED patches, from the lumps of the
+#           WADs that are loaded and from files given with -deh. The reader
+#           is Chocolate Doom's (deh_*.c), with what Crispy Doom adds for BEX.
+# DEHACKED=0: build without it.
+DEHACKED ?= 1
+ifeq ($(DEHACKED),1)
+CFLAGS+=-DFEATURE_DEHACKED
+SRC_DEH = deh_io.o deh_main.o deh_mapping.o deh_str.o deh_text.o deh_ammo.o deh_bexpars.o deh_bexptr.o deh_bexstr.o deh_cheat.o deh_doom.o deh_frame.o deh_misc.o deh_ptr.o deh_sound.o deh_thing.o deh_weapon.o
+else ifeq ($(DEHACKED),0)
+SRC_DEH =
+else
+$(error DEHACKED must be 0 or 1)
+endif
+
 # subdirectory for objects
 OBJDIR=build
 OUTPUT=doomgeneric
@@ -230,6 +244,7 @@ SRC_DOOM := $(subst z_zone.o,z_native.o,$(SRC_DOOM))
 endif
 
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
+OBJS += $(addprefix $(OBJDIR)/, $(SRC_DEH))
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_NET))
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_PAGER))
 

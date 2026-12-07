@@ -1638,6 +1638,34 @@ void D_DoomMain (void)
     }
 #endif
 
+#ifdef FEATURE_DEHACKED
+    // The DEHACKED lumps of the WADs are read without being asked for, in
+    // the order the WADs were loaded, as their UMAPINFO lumps are (and as
+    // Crispy Doom and Woof do; Chocolate Doom wants -dehlump for it): a
+    // WAD that brings one is made for it. That goes for the game's own
+    // WAD too; the ones of DOOM have none, Freedoom's needs its own.
+    // -nodehlump leaves them unread. Texts longer than vanilla has room
+    // for are allowed in them, and the [STRINGS] of BEX.
+    if (!M_ParmExists("-nodehlump"))
+    {
+        int i, loaded = 0;
+
+        for (i = 0; i < numlumps; ++i)
+        {
+            if (!strncasecmp(lumpinfo[i].name, "DEHACKED", 8))
+            {
+                DEH_LoadLump(i, true, true);
+                loaded++;
+            }
+        }
+
+        if (loaded > 0)
+        {
+            printf(" DEHACKED: %d lump%s\n", loaded, loaded > 1 ? "s" : "");
+        }
+    }
+#endif
+
     // Is this No Rest for the Living? Asked here, when all the WADs are
     // loaded and the version to act as (DOOM II's) has been chosen.
     D_CheckNerve();

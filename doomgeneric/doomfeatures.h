@@ -23,9 +23,9 @@
 
 #define FEATURE_WAD_MERGE
 
-// Enables dehacked support ('-deh')
-
-#undef FEATURE_DEHACKED
+// Enables dehacked support ('-deh', and the DEHACKED lumps of the WADs).
+// FEATURE_DEHACKED comes from the Makefile (DEHACKED=0 builds without):
+// the files of the reader are part of the build or not along with it.
 
 // Enables multiplayer support (network games)
 

@@ -1574,12 +1574,9 @@ void WI_drawStats(void)
     V_DrawPatch(SP_TIMEX, SP_TIMEY, timepatch);
     WI_drawTime(ORIGWIDTH/2 - SP_TIMEX, SP_TIMEY, cnt_time);
 
-    // (episode 4 has no par times; SIGIL and SIGIL II have, and so has
-    // any level whose WAD gives one: UMAPINFO)
-    if (wbs->haspar
-     && (wbs->epsd < 3
-      || (wbs->epsd == 4 && haved1e5) || (wbs->epsd == 5 && haved1e6)
-      || (wbs->lastmapinfo != NULL && wbs->lastmapinfo->partime > 0)))
+    // (not for Episode 4, nor for a map in the place of one of the game's
+    // whose WAD gives no time: G_DoCompleted)
+    if (wbs->haspar)
     {
 	V_DrawPatch(ORIGWIDTH/2 + SP_TIMEX, SP_TIMEY, par);
 	WI_drawTime(ORIGWIDTH - SP_TIMEX, SP_TIMEY, cnt_par);
