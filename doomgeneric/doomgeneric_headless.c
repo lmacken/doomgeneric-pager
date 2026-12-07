@@ -39,6 +39,9 @@
  *                    held in any frame, the least memory the zone had
  *                    free, and frame counts ("stat ..." lines); and as
  *                    each level starts, the memory free then ("level ...")
+ *                    and its sky, music and title ("about ..."); at each
+ *                    tally the par time and the next map ("tally ...");
+ *                    each part of a finale as it starts ("finale ...")
  *   -marks           make a marker system call at the start and the end of
  *                    every frame presented, for the instruction-counting
  *                    qemu plugin (tests/emu/insncount.c). Without the
@@ -55,6 +58,22 @@
  *                    a map asks of the renderer's tables, from places a
  *                    player can stand. The player cannot be hurt. Use it
  *                    with -warp and -nointerp.
+ *   -leave N         leave every level N tics after it starts, as if the
+ *                    player had reached its exit; with -leavesecret M, map
+ *                    M by its secret exit. For what happens between the
+ *                    levels: which one follows, the intermission, the
+ *                    closing text (keys are still needed to get past
+ *                    those).
+ *   -massacre N      N tics into a level, every monster on it dies. For
+ *                    what a level does when its last boss has died.
+ *   -sector N        at exit print the floor and the ceiling of sector N
+ *                    of the level that is on ("sector ...").
+ *   -thing N         at exit print the hit points and flags that thing N
+ *                    is given, numbered as DEHACKED numbers them (from
+ *                    1), and what the player has ("thing ...",
+ *                    "player ...").
+ *   -state N         at exit print whether state (frame) N does something
+ *                    ("state N action 1") or not.
  *
  * A summary line ("headless: end ...") is printed however the game exits,
  * including through I_Error, which is how a -timedemo ends.
@@ -74,6 +93,12 @@
 #include "p_local.h"
 #include "m_random.h"
 #include "z_zone.h"
+#include "f_finale.h"
+#include "g_game.h"
+#include "d_main.h"
+#include "hu_stuff.h"
+#include "r_sky.h"
+#include "s_sound.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,6 +154,8 @@ static mark_t lo_openings = { INT_MAX, 0 }, lo_zone = { INT_MAX, 0 };
 static int zone_next;
 static int frames_same_tic, frames_skipped_tics, prev_frame_tic = -1;
 static int in_level, level_map, level_time;
+static int finale_stage = -1;
+static int tallied = -1;		// the level (by the tic it started at) whose tally was reported
 
 // -marks: tell an instruction-counting emulator where frames start and end
 #define MARK_MAGIC 0x444f4f4d
@@ -139,6 +166,13 @@ static int marks;
 static int monkey;
 static uint32_t monkey_rng;
 static int monkey_tic = 4;	// leave the first tics alone
+
+// -leave, -leavesecret
+static int leave_after, leave_secret, left_level = -1;
+static int massacre_after = -1, massacred_level = -1;
+static int watch_sector = -1;
+static int watch_thing = -1;
+static int watch_state = -1;
 
 // -sweep
 static int sweeping, sweep_angles = 8;
@@ -353,6 +387,21 @@ static void report(void)
 			printf("stat zone_free %d at %d of %u\n", lo_zone.v,
 			       lo_zone.tic, Z_ZoneSize());
 	}
+	if (watch_sector >= 0 && gamestate == GS_LEVEL && watch_sector < numsectors)
+		printf("sector %d floor %d ceiling %d\n", watch_sector,
+		       sectors[watch_sector].floorheight >> FRACBITS,
+		       sectors[watch_sector].ceilingheight >> FRACBITS);
+	if (watch_thing >= 1 && watch_thing <= NUMMOBJTYPES) {
+		player_t *pl = &players[consoleplayer];
+
+		printf("thing %d health %d flags %x\n", watch_thing,
+		       mobjinfo[watch_thing - 1].spawnhealth,
+		       (unsigned)mobjinfo[watch_thing - 1].flags);
+		printf("player health %d bullets %d\n", pl->health, pl->ammo[am_clip]);
+	}
+	if (watch_state >= 0 && watch_state < NUMSTATES)
+		printf("state %d action %d\n", watch_state,
+		       states[watch_state].action.acv != NULL);
 	printf("headless: end at tic %d after %d frames\n", gametic, frame_no);
 	fflush(stdout);
 }
@@ -384,6 +433,18 @@ void DG_Init(void)
 	}
 	stats = M_CheckParm("-stats") > 0;
 	marks = M_CheckParm("-marks") > 0;
+	if ((p = M_CheckParmWithArgs("-leave", 1)))
+		leave_after = atoi(myargv[p + 1]);
+	if ((p = M_CheckParmWithArgs("-leavesecret", 1)))
+		leave_secret = atoi(myargv[p + 1]);
+	if ((p = M_CheckParmWithArgs("-massacre", 1)))
+		massacre_after = atoi(myargv[p + 1]);
+	if ((p = M_CheckParmWithArgs("-sector", 1)))
+		watch_sector = atoi(myargv[p + 1]);
+	if ((p = M_CheckParmWithArgs("-thing", 1)))
+		watch_thing = atoi(myargv[p + 1]);
+	if ((p = M_CheckParmWithArgs("-state", 1)))
+		watch_state = atoi(myargv[p + 1]);
 	if ((p = M_CheckParm("-sweep"))) {
 		sweeping = 1;
 		if (p + 1 < myargc && myargv[p + 1][0] != '-')
@@ -447,6 +508,48 @@ static void dump_frame(int tic, const char *prefix)
 	fclose(f);
 }
 
+// -stats: where the game has got to, said once each: a level that starts,
+// the tally after it, the parts of a finale.
+static void note_progress(void)
+{
+	// a level just started (or started again, or was loaded): what
+	// is free now is what is left once it and all before it are in
+	if (gamestate == GS_LEVEL
+	    && (!in_level || gamemap != level_map || leveltime < level_time))
+	{
+		char sky[9], music[9];
+
+		printf("level %d %d tic %d zone_free %d\n", gameepisode,
+		       gamemap, gametic, Z_FreeMemory());
+		// ... and what it was given: a WAD can say (UMAPINFO)
+		R_TextureName(skytexture, sky);
+		S_MusicName(music);
+		printf("about %d %d sky %s music %s title %s\n", gameepisode,
+		       gamemap, sky, music[0] ? music : "-", HU_Title());
+	}
+	in_level = gamestate == GS_LEVEL;
+	level_map = gamemap;
+	level_time = leveltime;
+	// the tally after a level: its par time (-1: none is shown)
+	// and where the game goes from it
+	if (gamestate == GS_INTERMISSION && tallied != levelstarttic) {
+		tallied = levelstarttic;
+		printf("tally %d %d tic %d par %d next %d %d\n", gameepisode,
+		       gamemap, gametic,
+		       wminfo.haspar ? wminfo.partime / TICRATE : -1,
+		       wminfo.nextep + 1, wminfo.next + 1);
+	}
+	// the text after an episode, the picture or the cast after it
+	{
+		int stage = gamestate == GS_FINALE ? F_Stage() : -1;
+
+		if (stage >= 0 && stage != finale_stage)
+			printf("finale %d %d tic %d stage %d\n", gameepisode,
+			       gamemap, gametic, stage);
+		finale_stage = stage;
+	}
+}
+
 void DG_DrawFrame(void)
 {
 	int i;
@@ -502,15 +605,7 @@ void DG_DrawFrame(void)
 			note_lo(&lo_zone, Z_FreeMemory());
 			zone_next = gametic + 35;
 		}
-		// a level just started (or started again, or was loaded): what
-		// is free now is what is left once it and all before it are in
-		if (gamestate == GS_LEVEL
-		    && (!in_level || gamemap != level_map || leveltime < level_time))
-			printf("level %d %d tic %d zone_free %d\n", gameepisode,
-			       gamemap, gametic, Z_FreeMemory());
-		in_level = gamestate == GS_LEVEL;
-		level_map = gamemap;
-		level_time = leveltime;
+		note_progress();
 	}
 
 	for (i = 0; i < num_dumps; i++)
@@ -685,6 +780,40 @@ static void sweep_step(void)
 	sweep_at++;
 }
 
+// -leave: the level ends, once, when it has run for long enough.
+static void leave_step(void)
+{
+	if (gamestate != GS_LEVEL || gameaction != ga_nothing
+	    || leveltime < leave_after || left_level == levelstarttic)
+		return;
+	left_level = levelstarttic;
+	if (gamemap == leave_secret)
+		G_SecretExitLevel();
+	else
+		G_ExitLevel();
+}
+
+// -massacre: every monster of the level dies, once, in the way a shot
+// would have killed it (so that what its death sets off happens).
+static void massacre_step(void)
+{
+	thinker_t *th, *next;
+
+	if (gamestate != GS_LEVEL || leveltime < massacre_after
+	    || massacred_level == levelstarttic)
+		return;
+	massacred_level = levelstarttic;
+	for (th = thinkercap.next; th != &thinkercap; th = next) {
+		mobj_t *mo = (mobj_t *)th;
+
+		next = th->next;
+		if (th->function.acp1 == (actionf_p1)P_MobjThinker
+		    && ((mo->flags & MF_COUNTKILL) || mo->type == MT_SKULL)
+		    && mo->health > 0)
+			P_DamageMobj(mo, NULL, NULL, 10000);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	doomgeneric_Create(argc, argv);
@@ -692,6 +821,10 @@ int main(int argc, char **argv)
 	for (;;) {
 		if (sweeping)
 			sweep_step();
+		if (leave_after)
+			leave_step();
+		if (massacre_after >= 0)
+			massacre_step();
 		doomgeneric_Tick();
 	}
 

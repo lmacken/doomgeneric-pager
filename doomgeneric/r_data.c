@@ -771,6 +771,22 @@ int	R_CheckTextureNumForName (char *name)
 
 
 //
+// R_TextureName
+// The name of a texture, for the test backend's reports: nine characters.
+//
+void R_TextureName (int num, char *name)
+{
+    name[0] = '\0';
+
+    if (num >= 0 && num < numtextures)
+    {
+        memcpy(name, textures[num]->name, 8);
+        name[8] = '\0';
+    }
+}
+
+
+//
 // R_TextureNumForName
 // Calls R_CheckTextureNumForName,
 //  aborts with error message.
