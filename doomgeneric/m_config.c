@@ -2090,11 +2090,37 @@ char *M_GetSaveGameDir(char *iwadname)
 #if ORIGCODE
     char *topdir;
 #endif
+    int p;
+
+    //!
+    // @arg <directory>
+    //
+    // Specify a path from which to load and save games.  If the
+    // directory does not exist then it will automatically be created.
+    // (As in Chocolate Doom. The payloads of SIGIL and SIGIL II use it:
+    // games saved in an episode as it is released are kept apart from
+    // those of the copy that takes another episode's place.)
+    //
+
+    p = M_CheckParmWithArgs("-savedir", 1);
+    if (p)
+    {
+        savegamedir = myargv[p + 1];
+        if (!M_FileExists(savegamedir))
+        {
+            M_MakeDirectory(savegamedir);
+        }
+
+        // add separator at end just in case
+        savegamedir = M_StringJoin(savegamedir, DIR_SEPARATOR_S, NULL);
+
+        printf("Save directory changed to %s.\n", savegamedir);
+    }
 
     // If not "doing" a configuration directory (Windows), don't "do"
     // a savegame directory, either.
 
-    if (!strcmp(configdir, ""))
+    else if (!strcmp(configdir, ""))
     {
     	savegamedir = strdup("");
     }
