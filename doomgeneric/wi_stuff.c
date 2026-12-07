@@ -44,6 +44,7 @@
 #include "v_video.h"
 
 #include "wi_stuff.h"
+#include "u_mapinfo.h"
 
 //
 // Data needed to add patches to full screen intermission pics.
@@ -398,10 +399,71 @@ static patch_t *background;
 // CODE
 //
 
+// A picture of a WAD's own is behind the screen (UMAPINFO: "exitpic",
+// "enterpic"): the map of the episode and what moves on it are not drawn
+// then.
+static boolean ownpicture;
+
+// The pictures a WAD names for the two levels itself (UMAPINFO), NULL
+// where it names none: the name of the level that was finished, the
+// name of the next one, and what is behind the screen for entering it.
+// Loaded and released with the rest (WI_loadUnloadData): some are the
+// very lumps that lnames[] has.
+static patch_t *lastname;
+static patch_t *nextname;
+static patch_t *enterpic;
+
+extern boolean secretexit;
+
+void M_WriteText(int x, int y, char *string);
+int M_StringWidth(char *string);
+int M_StringHeight(char *string);
+
 // slam background
 void WI_slamBackground(void)
 {
     V_DrawPatch(0, 0, background);
+}
+
+// Does the game end after the level that was finished? No level is
+// entered then.
+static boolean WI_gameEnds(void)
+{
+    if (wbs->lastmapinfo != NULL)
+    {
+        return wbs->lastmapinfo->end > UMI_END_NONE && !secretexit;
+    }
+
+    // No Rest for the Living ends after its map 8
+    return gamemission == pack_nerve && wbs->last == 7;
+}
+
+// The name of a level as its WAD has it (UMAPINFO): a picture, or the
+// name in the small letters. Returns its height, 0 when the WAD has
+// neither and the picture of the level's place is the one to draw.
+static int WI_mapName(mapentry_t *info, patch_t *pic, int y, boolean draw)
+{
+    if (pic != NULL)
+    {
+        if (draw)
+        {
+            V_DrawPatch((ORIGWIDTH - SHORT(pic->width))/2, y, pic);
+        }
+        return SHORT(pic->height);
+    }
+
+    if (info != NULL && info->levelname != NULL)
+    {
+        int x = (ORIGWIDTH - M_StringWidth(info->levelname))/2;
+
+        if (draw)
+        {
+            M_WriteText(x < 0 ? 0 : x, y, info->levelname);
+        }
+        return M_StringHeight(info->levelname);
+    }
+
+    return 0;
 }
 
 // The ticker is used to detect keys
@@ -416,8 +478,15 @@ boolean WI_Responder(event_t* ev)
 void WI_drawLF(void)
 {
     int y = WI_TITLEY;
+    int h = WI_mapName(wbs->lastmapinfo, lastname, y, true);
 
-    if (gamemode != commercial || wbs->last < NUMCMAPS)
+    if (h > 0)
+    {
+        // draw "Finished!"
+        y += (5*h)/4;
+        V_DrawPatch((ORIGWIDTH - SHORT(finished->width)) / 2, y, finished);
+    }
+    else if (gamemode == commercial ? wbs->last < NUMCMAPS : wbs->last < NUMMAPS)
     {
         // draw <LevelName> 
         V_DrawPatch((ORIGWIDTH - SHORT(lnames[wbs->last]->width))/2,
@@ -452,6 +521,7 @@ void WI_drawLF(void)
 void WI_drawEL(void)
 {
     int y = WI_TITLEY;
+    int h;
 
     // draw "Entering"
     V_DrawPatch((ORIGWIDTH - SHORT(entering->width))/2,
@@ -459,6 +529,19 @@ void WI_drawEL(void)
                 entering);
 
     // draw level
+    h = WI_mapName(wbs->nextmapinfo, nextname, y, false);
+
+    if (h > 0)
+    {
+	WI_mapName(wbs->nextmapinfo, nextname, y + (5*h)/4, true);
+	return;
+    }
+
+    // a level this game has no name for
+    if (wbs->nextep != wbs->epsd
+     || wbs->next >= (gamemode == commercial ? NUMCMAPS : NUMMAPS))
+	return;
+
     y += (5*SHORT(lnames[wbs->next]->height))/4;
 
     V_DrawPatch((ORIGWIDTH - SHORT(lnames[wbs->next]->width))/2,
@@ -604,7 +687,7 @@ void WI_drawAnimatedBack(void)
     if (gamemode == commercial)
 	return;
 
-    if (wbs->epsd > 2)
+    if (wbs->epsd > 2 || ownpicture)
 	return;
 
     for (i=0 ; i<NUMANIMS[wbs->epsd] ; i++)
@@ -771,6 +854,13 @@ static boolean		snl_pointeron = false;
 
 void WI_initShowNextLoc(void)
 {
+    // nothing to show after the last level
+    if (WI_gameEnds())
+    {
+	WI_initNoState();
+	return;
+    }
+
     state = ShowNextLoc;
     acceleratestage = 0;
     cnt = SHOWNEXTLOCDELAY * TICRATE;
@@ -793,15 +883,29 @@ void WI_drawShowNextLoc(void)
 
     int		i;
     int		last;
+    patch_t*	own = WI_gameEnds() ? NULL : enterpic;
 
-    WI_slamBackground();
+    // the picture a WAD has for entering the next level (UMAPINFO)
+    if (own != NULL)
+	V_DrawPatch(0, 0, own);
+    else
+	WI_slamBackground();
 
     // draw animated background
-    WI_drawAnimatedBack(); 
+    if (own == NULL)
+	WI_drawAnimatedBack(); 
+
+    // nothing is entered after the last level
+    if (WI_gameEnds())
+	return;
 
     if ( gamemode != commercial)
     {
-  	if (wbs->epsd > 2)
+	// no map of the episode to point at: another picture is up, or
+	// the level is not one of the nine places on it
+  	if (wbs->epsd > 2 || ownpicture || own != NULL
+	 || wbs->nextep != wbs->epsd
+	 || wbs->last >= NUMMAPS || wbs->next >= NUMMAPS)
 	{
 	    WI_drawEL();
 	    return;
@@ -824,7 +928,7 @@ void WI_drawShowNextLoc(void)
 
     // draws which level you are entering..
     if ( (gamemode != commercial)
-	 || wbs->next != 30)
+	 || wbs->next != 30 || wbs->nextmapinfo != NULL)
 	WI_drawEL();  
 
 }
@@ -1470,7 +1574,12 @@ void WI_drawStats(void)
     V_DrawPatch(SP_TIMEX, SP_TIMEY, timepatch);
     WI_drawTime(ORIGWIDTH/2 - SP_TIMEX, SP_TIMEY, cnt_time);
 
-    if (wbs->epsd < 3)
+    // (episode 4 has no par times; SIGIL and SIGIL II have, and so has
+    // any level whose WAD gives one: UMAPINFO)
+    if (wbs->haspar
+     && (wbs->epsd < 3
+      || (wbs->epsd == 4 && haved1e5) || (wbs->epsd == 5 && haved1e6)
+      || (wbs->lastmapinfo != NULL && wbs->lastmapinfo->partime > 0)))
     {
 	V_DrawPatch(ORIGWIDTH/2 + SP_TIMEX, SP_TIMEY, par);
 	WI_drawTime(ORIGWIDTH - SP_TIMEX, SP_TIMEY, cnt_par);
@@ -1547,6 +1656,19 @@ void WI_Ticker(void)
 }
 
 typedef void (*load_callback_t)(char *lumpname, patch_t **variable);
+
+// A picture that a WAD names for a level itself, if the name is given
+// and there is such a lump.
+static void WI_ownPicture(load_callback_t callback, char *name,
+                          patch_t **variable)
+{
+    *variable = NULL;
+
+    if (name != NULL && name[0] && W_CheckNumForName(name) >= 0)
+    {
+        callback(name, variable);
+    }
+}
 
 // Common load/unload function.  Iterates over all the graphics
 // lumps to be loaded/unloaded into memory.
@@ -1683,13 +1805,32 @@ static void WI_loadUnloadData(load_callback_t callback)
 
     // Background image
 
-    if (gamemode == commercial)
+    ownpicture = wbs->lastmapinfo != NULL && wbs->lastmapinfo->exitpic[0]
+              && W_CheckNumForName(wbs->lastmapinfo->exitpic) >= 0;
+
+    if (ownpicture)
+    {
+        // the picture a WAD has for leaving the level (UMAPINFO)
+        M_StringCopy(name, wbs->lastmapinfo->exitpic, sizeof(name));
+    }
+    else if (gamemode == commercial)
     {
         M_StringCopy(name, DEH_String("INTERPIC"), sizeof(name));
     }
     else if (gamemode == retail && wbs->epsd == 3)
     {
         M_StringCopy(name, DEH_String("INTERPIC"), sizeof(name));
+    }
+    else if (wbs->epsd == 4 || wbs->epsd == 5)
+    {
+        // SIGIL and SIGIL II bring a picture each (as in Crispy Doom)
+        M_StringCopy(name, wbs->epsd == 4 ? "SIGILINT" : "SIGILIN2",
+                     sizeof(name));
+
+        if (W_CheckNumForName(name) == -1)
+        {
+            M_StringCopy(name, DEH_String("INTERPIC"), sizeof(name));
+        }
     }
     else
     {
@@ -1699,6 +1840,13 @@ static void WI_loadUnloadData(load_callback_t callback)
     // Draw backdrop and save to a temporary buffer
 
     callback(name, &background);
+
+    WI_ownPicture(callback, wbs->lastmapinfo != NULL
+                  ? wbs->lastmapinfo->levelpic : NULL, &lastname);
+    WI_ownPicture(callback, wbs->nextmapinfo != NULL
+                  ? wbs->nextmapinfo->levelpic : NULL, &nextname);
+    WI_ownPicture(callback, wbs->nextmapinfo != NULL
+                  ? wbs->nextmapinfo->enterpic : NULL, &enterpic);
 }
 
 static void WI_loadCallback(char *name, patch_t **variable)
@@ -1782,7 +1930,7 @@ void WI_initVariables(wbstartstruct_t* wbstartstruct)
     if (gamemode != commercial)
     {
       if ( gamemode == retail )
-	RNGCHECK(wbs->epsd, 0, 3);
+	RNGCHECK(wbs->epsd, 0, 5);
       else
 	RNGCHECK(wbs->epsd, 0, 2);
     }

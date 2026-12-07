@@ -1705,6 +1705,14 @@ static boolean CheckBossEnd(mobjtype_t motype)
                 return (gamemap == 6 && motype == MT_CYBORG)
                     || (gamemap == 8 && motype == MT_SPIDER);
 
+            // SIGIL and SIGIL II end at their exits, whichever boss dies
+            // on the way (as in Crispy Doom)
+            case 5:
+                return gamemap == 8 && !haved1e5;
+
+            case 6:
+                return gamemap == 8 && !haved1e6;
+
             default:
                 return gamemap == 8;
 	}

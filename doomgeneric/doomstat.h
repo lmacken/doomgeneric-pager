@@ -73,6 +73,11 @@ extern boolean bfgedition;
 // Set if homebrew PWAD stuff has been added.
 extern  boolean	modifiedgame;
 
+// SIGIL and SIGIL II are loaded: DOOM has a fifth, a sixth episode.
+// (The names, and how the two are handled, are Crispy Doom's.)
+extern  boolean	haved1e5;
+extern  boolean	haved1e6;
+
 
 // -------------------------------------------
 // Selected skill type, map etc.

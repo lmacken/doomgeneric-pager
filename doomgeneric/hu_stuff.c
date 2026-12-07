@@ -40,6 +40,7 @@
 // Data.
 #include "dstrings.h"
 #include "sounds.h"
+#include "u_mapinfo.h"
 
 //
 // Locally used constants, shortcuts.
@@ -48,6 +49,7 @@
 #define HU_TITLE2	(mapnames_commercial[gamemap-1])
 #define HU_TITLEP	(mapnames_commercial[gamemap-1 + 32])
 #define HU_TITLET	(mapnames_commercial[gamemap-1 + 64])
+#define HU_TITLEN	(mapnames_commercial[gamemap-1 + 96])
 #define HU_TITLE_CHEX   (mapnames[gamemap - 1])
 #define HU_TITLEHEIGHT	1
 #define HU_TITLEX	0
@@ -152,15 +154,27 @@ char*	mapnames[] =	// DOOM shareware/registered/retail (Ultimate) names.
     HUSTR_E4M8,
     HUSTR_E4M9,
 
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL",
-    "NEWLEVEL"
+    // SIGIL (these nine were "NEWLEVEL")
+    HUSTR_E5M1,
+    HUSTR_E5M2,
+    HUSTR_E5M3,
+    HUSTR_E5M4,
+    HUSTR_E5M5,
+    HUSTR_E5M6,
+    HUSTR_E5M7,
+    HUSTR_E5M8,
+    HUSTR_E5M9,
+
+    // SIGIL II
+    HUSTR_E6M1,
+    HUSTR_E6M2,
+    HUSTR_E6M3,
+    HUSTR_E6M4,
+    HUSTR_E6M5,
+    HUSTR_E6M6,
+    HUSTR_E6M7,
+    HUSTR_E6M8,
+    HUSTR_E6M9
 };
 
 // List of names for levels in commercial IWADs
@@ -280,7 +294,18 @@ char *mapnames_commercial[] =
     THUSTR_29,
     THUSTR_30,
     THUSTR_31,
-    THUSTR_32
+    THUSTR_32,
+
+    // No Rest for the Living
+    NHUSTR_1,
+    NHUSTR_2,
+    NHUSTR_3,
+    NHUSTR_4,
+    NHUSTR_5,
+    NHUSTR_6,
+    NHUSTR_7,
+    NHUSTR_8,
+    NHUSTR_9
 };
 
 void HU_Init(void)
@@ -346,6 +371,13 @@ void HU_Start(void)
       case pack_tnt:
 	s = HU_TITLET;
 	break;
+      case pack_nerve:
+	// its nine maps; the rest are still DOOM II's
+	if (gamemap <= 9)
+	  s = HU_TITLEN;
+	else
+	  s = HU_TITLE2;
+	break;
       default:
          s = "Unknown level";
          break;
@@ -363,6 +395,23 @@ void HU_Start(void)
 
     s = DEH_String(s);
     
+    // The name a WAD gives the map itself (UMAPINFO), after a label: the
+    // name of the map's lump unless the WAD has another one, or none.
+    if (gamemapinfo != NULL && gamemapinfo->levelname != NULL)
+    {
+	static char title[HU_MAXLINELENGTH];
+
+	if (gamemapinfo->flags & UMI_LABELCLEAR)
+	    M_StringCopy(title, gamemapinfo->levelname, sizeof(title));
+	else
+	    M_snprintf(title, sizeof(title), "%s: %s",
+		       gamemapinfo->label != NULL ? gamemapinfo->label
+						  : gamemapinfo->mapname,
+		       gamemapinfo->levelname);
+
+	s = title;
+    }
+
     while (*s)
 	HUlib_addCharToTextLine(&w_title, *(s++));
 
@@ -378,6 +427,12 @@ void HU_Start(void)
 
     headsupactive = true;
 
+}
+
+// The title of the level, as the automap has it (for the test backend)
+const char *HU_Title(void)
+{
+    return w_title.l;
 }
 
 void HU_Drawer(void)

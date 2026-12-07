@@ -690,7 +690,8 @@ ST_Responder (event_t* ev)
 
       // Ohmygod - this is not going to work.
       if ((gamemode == retail)
-	  && ((epsd > 4) || (map > 9)))
+	  && ((epsd > 4 && !(epsd == 5 && haved1e5) && !(epsd == 6 && haved1e6))
+	      || (map > 9)))
 	return false;
 
       if ((gamemode == registered)

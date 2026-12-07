@@ -64,6 +64,14 @@ void S_StartMusic(int music_id);
 //  and set whether looping
 void S_ChangeMusic(int music_id, int looping);
 
+// ... or the music of a lump.
+
+void S_ChangeMusicLump(int lumpnum, int looping);
+
+// The lump of the music that is on (nine characters; empty for none).
+
+void S_MusicName(char *name);
+
 // query if music is playing
 boolean S_MusicPlaying(void);
 

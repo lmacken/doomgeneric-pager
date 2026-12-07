@@ -36,6 +36,7 @@
 
 #include "doomstat.h"
 #include "r_state.h"
+#include "u_mapinfo.h"
 
 typedef enum
 {
@@ -71,6 +72,8 @@ static textscreen_t textscreens[] =
     { doom,      2, 8,  "SFLR6_1",   E2TEXT},
     { doom,      3, 8,  "MFLR8_4",   E3TEXT},
     { doom,      4, 8,  "MFLR8_3",   E4TEXT},
+    { doom,      5, 8,  "FLOOR7_2",  E5TEXT},	// SIGIL
+    { doom,      6, 8,  "FLOOR7_2",  E6TEXT},	// SIGIL II
 
     { doom2,     1, 6,  "SLIME16",   C1TEXT},
     { doom2,     1, 11, "RROCK14",   C2TEXT},
@@ -92,6 +95,8 @@ static textscreen_t textscreens[] =
     { pack_plut, 1, 30, "RROCK17",   P4TEXT},
     { pack_plut, 1, 15, "RROCK13",   P5TEXT},
     { pack_plut, 1, 31, "RROCK19",   P6TEXT},
+
+    { pack_nerve, 1, 8, "SLIME16",   N1TEXT},
 };
 
 char*	finaletext;
@@ -105,9 +110,56 @@ void	F_CastDrawer (void);
 //
 // F_StartFinale
 //
+extern boolean secretexit;
+
+void F_StartCast (void);
+
+// Does the game end after this map? Asked for a map with an entry in
+// UMAPINFO; a secret exit never ends it.
+static boolean F_MapEnds (void)
+{
+    return gamemapinfo->end > UMI_END_NONE && !secretexit;
+}
+
+// After the text of a map with an entry in UMAPINFO: the end of the
+// game, in the way the entry says, or the next map.
+static void F_AfterText (void)
+{
+    umi_end_t end = gamemapinfo->end;
+
+    if (!F_MapEnds())
+    {
+        gameaction = ga_worlddone;
+        return;
+    }
+
+    // Not what this game has the pictures for: it ends as it always has
+    if ((end == UMI_END_CAST && gamemode != commercial)
+     || (end == UMI_END_BUNNY && W_CheckNumForName("PFUB2") < 0))
+    {
+        end = UMI_END_GAME;
+    }
+
+    if (end == UMI_END_CAST || (end == UMI_END_GAME && gamemode == commercial))
+    {
+        F_StartCast ();
+        return;
+    }
+
+    finalecount = 0;
+    finalestage = F_STAGE_ARTSCREEN;
+    wipegamestate = -1;		// force a wipe
+
+    if (end == UMI_END_BUNNY || (end == UMI_END_GAME && gameepisode == 3))
+    {
+        S_StartMusic (mus_bunny);
+    }
+}
+
 void F_StartFinale (void)
 {
     size_t i;
+    boolean known = false;
 
     gameaction = ga_nothing;
     gamestate = GS_FINALE;
@@ -142,20 +194,77 @@ void F_StartFinale (void)
         {
             finaletext = screen->text;
             finaleflat = screen->background;
+            known = true;
+        }
+    }
+
+    finalestage = F_STAGE_TEXT;
+    finalecount = 0;
+
+    if (gamemapinfo != NULL)
+    {
+        // A map with an entry in UMAPINFO: its text for the exit that
+        // was taken, on its backdrop. Where the game ends and the entry
+        // is silent, the text this place has always had; none at all
+        // when the entry says so, or the place has none.
+        char *text = secretexit ? gamemapinfo->intertextsecret
+                                : gamemapinfo->intertext;
+        int lump;
+
+        if (gamemapinfo->flags & (secretexit ? UMI_SECRETTEXTCLEAR
+                                             : UMI_TEXTCLEAR))
+        {
+            text = NULL;
+            known = false;
+        }
+
+        if (text != NULL)
+        {
+            finaletext = text;
+            finaleflat = "FLOOR4_8";
+        }
+        else if (!known)
+        {
+            finaletext = "";
+            finaleflat = "FLOOR4_8";
+        }
+
+        lump = W_CheckNumForName(gamemapinfo->interbackdrop);
+
+        if (gamemapinfo->interbackdrop[0] && lump >= 0
+         && W_LumpLength(lump) == 64 * 64)
+        {
+            finaleflat = gamemapinfo->interbackdrop;
+        }
+
+        lump = W_CheckNumForName(gamemapinfo->intermusic);
+
+        if (gamemapinfo->intermusic[0] && lump >= 0)
+        {
+            S_ChangeMusicLump(lump, true);
+        }
+
+        if (text == NULL && !known)
+        {
+            F_AfterText ();
+            return;
         }
     }
 
     // Do dehacked substitutions of strings
-  
+
     finaletext = DEH_String(finaletext);
     finaleflat = DEH_String(finaleflat);
-    
-    finalestage = F_STAGE_TEXT;
-    finalecount = 0;
-	
 }
 
 
+
+// For the test backend: which part of the finale is on
+// (0 the text, 1 the picture, 2 the cast)
+int F_Stage (void)
+{
+    return finalestage;
+}
 
 boolean F_Responder (event_t *event)
 {
@@ -182,8 +291,17 @@ void F_Ticker (void)
 	if (players[i].cmd.buttons)
 	  break;
 				
-      if (i < MAXPLAYERS)
+      if (i < MAXPLAYERS && gamemapinfo != NULL)
+      {
+	if (finalestage == F_STAGE_TEXT)
+	  F_AfterText ();
+      }
+      else if (i < MAXPLAYERS)
       {	
+	// No Rest for the Living ends after its map 8
+	if (gamemission == pack_nerve && gamemap == 8)
+	  F_StartCast ();
+	else
 	if (gamemap == 30)
 	  F_StartCast ();
 	else
@@ -203,6 +321,12 @@ void F_Ticker (void)
     if ( gamemode == commercial)
 	return;
 		
+    if (finalestage == F_STAGE_TEXT && gamemapinfo != NULL)
+    {
+	if (finalecount>strlen (finaletext)*TEXTSPEED + TEXTWAIT)
+	    F_AfterText ();
+    }
+    else
     if (finalestage == F_STAGE_TEXT
      && finalecount>strlen (finaletext)*TEXTSPEED + TEXTWAIT)
     {
@@ -625,7 +749,21 @@ static void F_ArtScreenDrawer(void)
 {
     char *lumpname;
     
-    if (gameepisode == 3)
+    // the ending a WAD names for the map (UMAPINFO)
+    if (gamemapinfo != NULL && gamemapinfo->end == UMI_END_PIC)
+    {
+        int lump = W_CheckNumForName(gamemapinfo->endpic);
+
+        if (lump >= 0)
+        {
+            V_DrawPatch (0, 0, W_CacheLumpNum(lump, PU_CACHE));
+        }
+        return;
+    }
+
+    if (gameepisode == 3
+     || (gamemapinfo != NULL && gamemapinfo->end == UMI_END_BUNNY
+         && W_CheckNumForName("PFUB2") >= 0))
     {
         F_BunnyScroll();
     }
@@ -648,6 +786,15 @@ static void F_ArtScreenDrawer(void)
                 break;
             case 4:
                 lumpname = "ENDPIC";
+                break;
+            // SIGIL and SIGIL II each bring a picture of this name
+            case 5:
+            case 6:
+                lumpname = "SIGILEND";
+                if (W_CheckNumForName(lumpname) == -1)
+                {
+                    return;
+                }
                 break;
             default:
                 return;

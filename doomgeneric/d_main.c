@@ -74,6 +74,7 @@
 
 #include "d_main.h"
 #include "pager_extras.h"
+#include "u_mapinfo.h"
 
 //
 // D-DoomLoop()
@@ -885,11 +886,76 @@ void D_SetGameDescription(void)
         {
             gamedescription = GetGameName("DOOM 2: TNT - Evilution");
         }
+        else if (logical_gamemission == pack_nerve)
+        {
+            gamedescription = GetGameName("DOOM 2: No Rest For The Living");
+        }
     }
 }
 
 //      print title for every printed line
 char            title[128];
+
+// No Rest for the Living is nine maps in a PWAD for DOOM II, and what
+// happens between them is not DOOM II's: a secret exit on map 4, the end
+// after map 8, par times, skies and level names of its own. Later
+// releases say so in a UMAPINFO lump, and what that says comes first
+// (u_mapinfo.c). The rules are in the code as well, as in Crispy Doom,
+// for a release without the lump, and so is the test: maps 1 and 9 both
+// come from a file called NERVE.WAD.
+
+static void D_CheckNerve(void)
+{
+    int first, last;
+
+    if (gamemission != doom2)
+    {
+        return;
+    }
+
+    first = W_CheckNumForName("MAP01");
+    last = W_CheckNumForName("MAP09");
+
+    if (first >= 0 && last >= 0
+     && !strcasecmp(W_WadNameForLump(&lumpinfo[first]), "NERVE.WAD")
+     && !strcasecmp(W_WadNameForLump(&lumpinfo[last]), "NERVE.WAD"))
+    {
+        gamemission = pack_nerve;
+    }
+}
+
+// SIGIL and SIGIL II are a fifth and a sixth episode for The Ultimate
+// DOOM: maps E5M1-E5M9 and E6M1-E6M9, each with an entry for the episode
+// menu and level names for the intermission. What else an episode needs
+// (where its secret level leads, par times, sky, closing text) they say
+// in UMAPINFO and DEHACKED lumps, and what is read of those comes first.
+// It is in the code as well, as in Crispy Doom, for a release without
+// the lumps, and so is this test.
+
+static void D_CheckSigil(void)
+{
+    haved1e5 = gameversion == exe_ultimate
+            && W_CheckNumForName("m_epi5") != -1
+            && W_CheckNumForName("e5m1") != -1
+            && W_CheckNumForName("wilv40") != -1;
+
+    haved1e6 = gameversion == exe_ultimate
+            && W_CheckNumForName("m_epi6") != -1
+            && W_CheckNumForName("e6m1") != -1
+            && W_CheckNumForName("wilv50") != -1;
+
+    // install-wads.sh (tooling repository) looks for these two texts in
+    // the engine's file, to tell an engine that can load SIGIL and
+    // SIGIL II as they are released from an older one. Keep the wording.
+    if (haved1e5)
+    {
+        printf(" SIGIL: Episode 5\n");
+    }
+    if (haved1e6)
+    {
+        printf(" SIGIL II: Episode 6\n");
+    }
+}
 
 static boolean D_AddFile(char *filename)
 {
@@ -1571,6 +1637,26 @@ void D_DoomMain (void)
         printf("  loaded %i DEHACKED lumps from PWAD files.\n", loaded);
     }
 #endif
+
+    // Is this No Rest for the Living? Asked here, when all the WADs are
+    // loaded and the version to act as (DOOM II's) has been chosen.
+    D_CheckNerve();
+
+    // ... or The Ultimate DOOM with SIGIL, SIGIL II or both?
+    D_CheckSigil();
+
+    // What the WADs say about their maps themselves (u_mapinfo.c). Read
+    // when the game that is running is known: the names of its maps are.
+    // (install-wads.sh looks for the words "UMAPINFO: " in the engine's
+    // file, as for the two texts of D_CheckSigil.)
+    {
+        int maps = U_LoadMapInfo();
+
+        if (maps > 0)
+        {
+            printf(" UMAPINFO: %d maps\n", maps);
+        }
+    }
 
     // Set the gamedescription string. This is only possible now that
     // we've finished loading Dehacked patches.

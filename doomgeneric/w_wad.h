@@ -70,6 +70,9 @@ struct lumpinfo_s
 
 
 extern lumpinfo_t *lumpinfo;
+
+// The name of the file a lump came from, without its directories.
+const char *W_WadNameForLump(const lumpinfo_t *lump);
 extern unsigned int numlumps;
 
 wad_file_t *W_AddFile (char *filename);

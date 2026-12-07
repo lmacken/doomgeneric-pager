@@ -195,6 +195,24 @@ boolean M_StrToInt(const char *str, int *result)
         || sscanf(str, " %d", result) == 1;
 }
 
+// Returns the path without its directories: a pointer into the argument.
+// (Chocolate Doom's)
+
+const char *M_BaseName(const char *path)
+{
+    const char *p;
+
+    p = strrchr(path, DIR_SEPARATOR);
+    if (p == NULL)
+    {
+        return path;
+    }
+    else
+    {
+        return p + 1;
+    }
+}
+
 void M_ExtractFileBase(char *path, char *dest)
 {
     char *src;

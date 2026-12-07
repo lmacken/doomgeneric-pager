@@ -45,6 +45,7 @@
 
 void HU_Init(void);
 void HU_Start(void);
+const char *HU_Title(void);
 
 boolean HU_Responder(event_t* ev);
 

@@ -192,14 +192,23 @@ typedef struct
     // previous and next levels, origin 0
     int		last;
     int		next;	
+
+    // the episode of the next level, origin 0: another one than epsd
+    // only where a WAD says so (UMAPINFO)
+    int		nextep;
+
+    // what the WADs say about the two levels, or NULL (u_mapinfo.h)
+    struct mapentry_s	*lastmapinfo;
+    struct mapentry_s	*nextmapinfo;
     
     int		maxkills;
     int		maxitems;
     int		maxsecret;
     int		maxfrags;
 
-    // the par time
+    // the par time, and whether the level has one to show
     int		partime;
+    boolean	haspar;
     
     // index of this player in game
     int		pnum;	

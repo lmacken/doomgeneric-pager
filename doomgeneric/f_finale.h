@@ -39,6 +39,10 @@ void F_Drawer (void);
 
 void F_StartFinale (void);
 
+// For the test backend: which part of the finale is on
+// (0 the text, 1 the picture, 2 the cast)
+int F_Stage (void);
+
 
 
 

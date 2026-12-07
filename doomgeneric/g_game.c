@@ -69,6 +69,7 @@
 #include "r_data.h"
 #include "r_sky.h"
 #include "pager_extras.h"
+#include "u_mapinfo.h"
 
 
 
@@ -720,12 +721,17 @@ static void G_AutoSave (void)
     player->message = savegame_error ? "AUTOSAVE FAILED" : message;
 }
 
+// The sky that the game's own rules give. A map's entry in UMAPINFO can
+// name another one; the map after it has this one again.
+static int	gamesky;
+
 //
 // G_DoLoadLevel 
 //
 void G_DoLoadLevel (void) 
 { 
     int             i; 
+    int             sky;
 
     // Set the sky map.
     // First thing, we have a dummy sky texture name,
@@ -757,7 +763,39 @@ void G_DoLoadLevel (void)
 
         skytexturename = DEH_String(skytexturename);
 
-        skytexture = R_TextureNumForName(skytexturename);
+        gamesky = R_TextureNumForName(skytexturename);
+    }
+
+    // No Rest for the Living has Hell's sky on its maps 4 to 8 (from
+    // Crispy Doom; the WAD's own UMAPINFO says the same). Set at each
+    // level, not at the start of the game as DOOM II's sky is.
+    if (gamemission == pack_nerve && gamemap <= 9)
+    {
+        gamesky = R_TextureNumForName(DEH_String(
+            gamemap >= 4 && gamemap <= 8 ? "SKY3" : "SKY1"));
+    }
+
+    // What the WADs say about this map themselves (u_mapinfo.c), from
+    // here until the next level is loaded: the intermission and the text
+    // that follow the map ask it too.
+    gamemapinfo = U_MapEntry(gameepisode, gamemap);
+
+    skytexture = gamesky;
+
+    if (gamemapinfo != NULL && gamemapinfo->skytexture[0]
+     && (sky = R_CheckTextureNumForName(gamemapinfo->skytexture)) != -1)
+    {
+        // The sky that SIGIL and SIGIL II name is one of 240 rows, for
+        // engines in which the player can look up: the 128 rows drawn
+        // here would be its upper part, not the horizon. Both bring the
+        // lower part as a sky of 128 rows too, and that one the game's
+        // own rule has chosen (G_InitNew, as in Crispy Doom).
+        if (!(textureheight[sky] > 128*FRACUNIT && gamemode != commercial
+              && ((gameepisode == 5 && haved1e5)
+               || (gameepisode == 6 && haved1e6))))
+        {
+            skytexture = sky;
+        }
     }
 
     levelstarttic = gametic;        // for time calculation
@@ -1475,6 +1513,20 @@ int cpars[32] =
     240,150,180,150,150,300,330,420,300,180,	// 21-30
     120,30					// 31-32
 };
+
+// SIGIL (v1.21) and SIGIL II (v1.0), from Crispy Doom; the WADs have the
+// same times in their DEHACKED lumps
+static const int sigilpars[2][10] =
+{
+    {0,90,150,360,420,780,420,780,300,660},
+    {0,480,300,240,420,510,840,960,390,450}
+};
+
+// No Rest for the Living (from Crispy Doom; the WAD's UMAPINFO has the same)
+static const int npars[9] =
+{
+    75,105,120,105,210,105,165,105,135
+};
  
 
 //
@@ -1493,14 +1545,28 @@ void G_ExitLevel (void)
 void G_SecretExitLevel (void) 
 { 
     // IF NO WOLF3D LEVELS, NO SECRET EXIT!
+    // (unless the WAD says where this one leads: UMAPINFO)
     if ( (gamemode == commercial)
-      && (W_CheckNumForName("map31")<0))
+      && (W_CheckNumForName("map31")<0)
+      && (gamemapinfo == NULL || !gamemapinfo->nextsecret[0]))
 	secretexit = false;
     else
 	secretexit = true; 
     gameaction = ga_completed; 
 } 
  
+// Is the map that is being played one of the IWAD's own?
+static boolean G_MapOfIWAD (void)
+{
+    char	name[9];
+    int		lump;
+
+    U_MapName(gameepisode, gamemap, name);
+    lump = W_CheckNumForName(name);
+
+    return lump >= 0 && lumpinfo[lump].wad_file == lumpinfo[0].wad_file;
+}
+
 void G_DoCompleted (void) 
 { 
     int             i; 
@@ -1514,6 +1580,22 @@ void G_DoCompleted (void)
     if (automapactive) 
 	AM_Stop (); 
 	
+    if (gamemapinfo != NULL)
+    {
+	// A map with an entry in UMAPINFO: the game ends where the entry
+	// says, after the intermission unless it says otherwise; a secret
+	// exit is the plain one when the entry has nowhere else to lead.
+	if (!gamemapinfo->nextsecret[0])
+	    secretexit = false;
+
+	if (gamemapinfo->end > UMI_END_NONE && !secretexit
+	 && (gamemapinfo->flags & UMI_NOINTERMISSION))
+	{
+	    gameaction = ga_victory;
+	    return;
+	}
+    }
+    else
     if (gamemode != commercial)
     {
         // Chex Quest ends after 5 levels, rather than 8.
@@ -1543,7 +1625,7 @@ void G_DoCompleted (void)
 
 //#if 0  Hmmm - why?
     if ( (gamemap == 8)
-	 && (gamemode != commercial) ) 
+	 && (gamemode != commercial) && (gamemapinfo == NULL) ) 
     {
 	// victory 
 	gameaction = ga_victory; 
@@ -1562,10 +1644,40 @@ void G_DoCompleted (void)
 	 
     wminfo.didsecret = players[consoleplayer].didsecret; 
     wminfo.epsd = gameepisode -1; 
+    wminfo.nextep = wminfo.epsd;
     wminfo.last = gamemap -1;
+    wminfo.lastmapinfo = gamemapinfo;
     
     // wminfo.next is 0 biased, unlike gamemap
-    if ( gamemode == commercial)
+    if (gamemapinfo != NULL)
+    {
+	// UMAPINFO: the entry has it, or has had the map of the next
+	// number filled in. After the last map there is no next one.
+	int	episode = gameepisode;
+	int	map = gamemap;
+
+	U_MapForName(secretexit ? gamemapinfo->nextsecret
+				: gamemapinfo->nextmap, &episode, &map);
+	wminfo.next = map - 1;
+	wminfo.nextep = episode - 1;
+
+	// a secret level counts for the episode it was found in
+	if (episode != gameepisode)
+	    for (i=0 ; i<MAXPLAYERS ; i++)
+		players[i].didsecret = false;
+    }
+    else if (gamemission == pack_nerve && gamemap <= 9)
+    {
+	// No Rest for the Living (from Crispy Doom): the secret exit of
+	// map 4 leads to map 9, and map 9 leads back to map 5
+	if (secretexit && gamemap == 4)
+	    wminfo.next = 8;
+	else if (gamemap == 9)
+	    wminfo.next = 4;
+	else
+	    wminfo.next = gamemap;
+    }
+    else if ( gamemode == commercial)
     {
 	if (secretexit)
 	    switch(gamemap)
@@ -1602,12 +1714,20 @@ void G_DoCompleted (void)
 	      case 4:
 		wminfo.next = 2;
 		break;
+	      case 5:		// SIGIL: E5M9 leads to E5M7
+		wminfo.next = 6;
+		break;
+	      case 6:		// SIGIL II: E6M9 leads to E6M4
+		wminfo.next = 3;
+		break;
 	    }                
 	} 
 	else 
 	    wminfo.next = gamemap;          // go to next level 
     }
 		 
+    wminfo.nextmapinfo = U_MapEntry(wminfo.nextep + 1, wminfo.next + 1);
+
     wminfo.maxkills = totalkills; 
     wminfo.maxitems = totalitems; 
     wminfo.maxsecret = totalsecret; 
@@ -1616,10 +1736,28 @@ void G_DoCompleted (void)
     // Set par time. Doom episode 4 doesn't have a par time, so this
     // overflows into the cpars array. It's necessary to emulate this
     // for statcheck regression testing.
-    if (gamemode == commercial)
+    //
+    // The par times are those of the game's own maps. Another map in the
+    // place of one has no par time unless its WAD gives one (UMAPINFO) or
+    // the WAD is one whose times are known here: none is shown then.
+    wminfo.haspar = true;
+
+    if (gamemapinfo != NULL && gamemapinfo->partime > 0)
+	wminfo.partime = TICRATE*gamemapinfo->partime;
+    else if (gamemission == pack_nerve && gamemap <= 9)
+	wminfo.partime = TICRATE*npars[gamemap-1];
+    else if (gamemapinfo != NULL && !G_MapOfIWAD()
+	  && !((gameepisode == 5 && haved1e5) || (gameepisode == 6 && haved1e6)))
+    {
+	wminfo.partime = 0;
+	wminfo.haspar = false;
+    }
+    else if (gamemode == commercial)
 	wminfo.partime = TICRATE*cpars[gamemap-1];
     else if (gameepisode < 4)
 	wminfo.partime = TICRATE*pars[gameepisode][gamemap];
+    else if ((gameepisode == 5 && haved1e5) || (gameepisode == 6 && haved1e6))
+	wminfo.partime = TICRATE*sigilpars[gameepisode-5][gamemap];
     else
         wminfo.partime = TICRATE*cpars[gamemap];
 
@@ -1656,7 +1794,28 @@ void G_WorldDone (void)
     if (secretexit) 
 	players[consoleplayer].didsecret = true; 
 
-    if ( gamemode == commercial )
+    if (gamemapinfo != NULL)
+    {
+	// UMAPINFO: a text follows the map if its entry has one for the
+	// exit that was taken, and the end of the game if the entry is
+	// where it ends. Nothing follows it for the place it is in.
+	if (gamemapinfo->end > UMI_END_NONE && !secretexit)
+	    F_StartFinale ();
+	else if (secretexit
+		 ? gamemapinfo->intertextsecret != NULL
+		   && !(gamemapinfo->flags & UMI_SECRETTEXTCLEAR)
+		 : gamemapinfo->intertext != NULL
+		   && !(gamemapinfo->flags & UMI_TEXTCLEAR))
+	    F_StartFinale ();
+    }
+    else if (gamemission == pack_nerve)
+    {
+	// No Rest for the Living (from Crispy Doom): it ends after map 8,
+	// and none of DOOM II's texts belongs between its maps
+	if (gamemap == 8)
+	    F_StartFinale ();
+    }
+    else if ( gamemode == commercial )
     {
 	switch (gamemap)
 	{
@@ -1677,6 +1836,7 @@ void G_WorldDone (void)
 void G_DoWorldDone (void) 
 {        
     gamestate = GS_LEVEL; 
+    gameepisode = wminfo.nextep+1;
     gamemap = wminfo.next+1; 
     G_DoLoadLevel (); 
     gameaction = ga_nothing; 
@@ -2055,13 +2215,30 @@ G_InitNew
           case 4:        // Special Edition sky
             skytexturename = "SKY4";
             break;
+          case 5:        // SIGIL (as in Crispy Doom)
+            skytexturename = "SKY5_ZD";
+            if (R_CheckTextureNumForName(skytexturename) == -1)
+                skytexturename = "SKY3";
+            break;
+          case 6:        // SIGIL II
+            skytexturename = "SKY6_ZD";
+            if (R_CheckTextureNumForName(skytexturename) == -1)
+                skytexturename = "SKY3";
+            break;
         }
     }
 
     skytexturename = DEH_String(skytexturename);
 
-    skytexture = R_TextureNumForName(skytexturename);
+    gamesky = R_TextureNumForName(skytexturename);
 
+    // In SIGIL II the spider mastermind has three times its hit points
+    // (as in Crispy Doom). The WAD says so in a DEHACKED lump, which is
+    // not read here.
+    if (haved1e6)
+    {
+        mobjinfo[MT_SPIDER].spawnhealth = episode == 6 ? 9000 : 3000;
+    }
 
     G_DoLoadLevel ();
 }

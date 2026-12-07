@@ -17,6 +17,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "i_sound.h"
 #include "i_system.h"
@@ -37,6 +38,7 @@
 #include "p_local.h"
 #include "w_wad.h"
 #include "z_zone.h"
+#include "u_mapinfo.h"
 
 // when to clip out sounds
 // Does not fit the large outdoor areas.
@@ -206,7 +208,19 @@ void S_Start(void)
     // start new music for the level
     mus_paused = 0;
 
-    if (gamemode == commercial)
+    if (gamemission == pack_nerve && gamemap <= 9)
+    {
+        // No Rest for the Living: DOOM II's music in an order of its own
+        // (the WAD's UMAPINFO; Crispy Doom has the same table)
+        static const int nmus[9] =
+        {
+            mus_messag, mus_ddtblu, mus_doom, mus_shawn, mus_in_cit,
+            mus_the_da, mus_in_cit, mus_shawn, mus_ddtblu,
+        };
+
+        mnum = nmus[gamemap - 1];
+    }
+    else if (gamemode == commercial)
     {
         mnum = mus_runnin + gamemap - 1;
     }
@@ -231,11 +245,29 @@ void S_Start(void)
         {
             mnum = mus_e1m1 + (gameepisode-1)*9 + gamemap-1;
         }
+        else if ((gameepisode == 5 && haved1e5)
+              || (gameepisode == 6 && haved1e6))
+        {
+            // SIGIL and SIGIL II bring music for each of their maps
+            mnum = mus_e5m1 + (gameepisode-5)*9 + gamemap-1;
+        }
         else
         {
             mnum = spmus[gamemap-1];
         }
     }        
+
+    // the music a WAD names for the map itself (UMAPINFO), if it is there
+    if (gamemapinfo != NULL && gamemapinfo->music[0])
+    {
+        int lump = W_CheckNumForName(gamemapinfo->music);
+
+        if (lump >= 0)
+        {
+            S_ChangeMusicLump(lump, true);
+            return;
+        }
+    }
 
     S_ChangeMusic(mnum, true);
 }        
@@ -644,6 +676,44 @@ void S_ChangeMusic(int musicnum, int looping)
     I_PlaySong(handle, looping);
 
     mus_playing = music;
+}
+
+// Music by its lump, for what has no place in S_music[]: a WAD can name
+// the music of a map (UMAPINFO), and any lump may be it.
+void S_ChangeMusicLump(int lumpnum, int looping)
+{
+    static musicinfo_t named;
+    void *handle;
+
+    if (mus_playing == &named && named.lumpnum == lumpnum)
+    {
+        return;
+    }
+
+    // shutdown old music
+    S_StopMusic();
+
+    named.lumpnum = lumpnum;
+    named.data = W_CacheLumpNum(lumpnum, PU_STATIC);
+
+    handle = I_RegisterSong(named.data, W_LumpLength(lumpnum));
+    named.handle = handle;
+    I_PlaySong(handle, looping);
+
+    mus_playing = &named;
+}
+
+// The name of the lump of the music that is on, empty when none is (for
+// the test backend): nine characters.
+void S_MusicName(char *name)
+{
+    name[0] = '\0';
+
+    if (mus_playing != NULL && mus_playing->lumpnum > 0)
+    {
+        memcpy(name, lumpinfo[mus_playing->lumpnum].name, 8);
+        name[8] = '\0';
+    }
 }
 
 boolean S_MusicPlaying(void)

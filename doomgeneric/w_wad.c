@@ -253,6 +253,19 @@ int W_NumLumps (void)
 // Returns -1 if name not found.
 //
 
+// The name of the file a lump came from, without its directories
+// (from Crispy Doom).
+
+const char *W_WadNameForLump(const lumpinfo_t *lump)
+{
+    if (lump->wad_file == NULL || lump->wad_file->path == NULL)
+    {
+        return "";
+    }
+
+    return M_BaseName(lump->wad_file->path);
+}
+
 int W_CheckNumForName (char* name)
 {
     lumpinfo_t *lump_p;

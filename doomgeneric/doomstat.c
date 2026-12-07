@@ -30,6 +30,10 @@ char *gamedescription;
 // Set if homebrew PWAD stuff has been added.
 boolean	modifiedgame;
 
+// SIGIL (Episode 5) and SIGIL II (Episode 6) are loaded
+boolean	haved1e5;
+boolean	haved1e6;
+
 
 
 

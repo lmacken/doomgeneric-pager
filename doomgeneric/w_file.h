@@ -57,6 +57,10 @@ struct _wad_file_s
     // Length of the file, in bytes.
 
     unsigned int length;
+
+    // File's location on disk.
+
+    const char *path;
 };
 
 // Open the specified file. Returns a pointer to a new wad_file_t 

@@ -58,6 +58,7 @@
 
 #include "m_menu.h"
 #include "pager_extras.h"
+#include "u_mapinfo.h"
 
 
 extern patch_t*		hu_font[HU_FONTSIZE];
@@ -279,6 +280,8 @@ enum
     ep2,
     ep3,
     ep4,
+    ep5,		// SIGIL
+    ep6,		// SIGIL II
     ep_end
 } episodes_e;
 
@@ -287,8 +290,31 @@ menuitem_t EpisodeMenu[]=
     {1,"M_EPI1", M_Episode,'k'},
     {1,"M_EPI2", M_Episode,'t'},
     {1,"M_EPI3", M_Episode,'i'},
-    {1,"M_EPI4", M_Episode,'t'}
+    {1,"M_EPI4", M_Episode,'t'},
+    {1,"M_EPI5", M_Episode,'s'},
+    {1,"M_EPI6", M_Episode,'s'}
 };
+
+// with SIGIL II and without SIGIL: its entry is the fifth
+menuitem_t EpisodeMenuSII[]=
+{
+    {1,"M_EPI1", M_Episode,'k'},
+    {1,"M_EPI2", M_Episode,'t'},
+    {1,"M_EPI3", M_Episode,'i'},
+    {1,"M_EPI4", M_Episode,'t'},
+    {1,"M_EPI6", M_Episode,'s'}
+};
+
+// The episodes that WADs bring themselves (UMAPINFO): after the game's
+// own or in their place, each one starting at the map its WAD says. One
+// that has no picture of its name is written out.
+static boolean		ownepisodes;
+static menuitem_t	OwnEpisodeMenu[UMI_MAXEPISODES];
+static char*		ownepisodename[UMI_MAXEPISODES];
+static int		ownepisodestart[UMI_MAXEPISODES][2];
+
+// the entry of the episode menu that was chosen
+int     epi;
 
 menu_t  EpiDef =
 {
@@ -958,9 +984,16 @@ void M_NewGame(int choice)
     }
 	
     // Chex Quest disabled the episode select screen, as did Doom II.
+    // With the episodes of a WAD's own, there is a choice when there is
+    // more than one.
 
-    if (gamemode == commercial || gameversion == exe_chex)
+    if (ownepisodes ? EpiDef.numitems <= 1
+		    : (gamemode == commercial || gameversion == exe_chex))
+    {
+	if (ownepisodes)
+	    epi = 0;
 	M_SetupNextMenu(&NewDef);
+    }
     else
 	M_SetupNextMenu(&EpiDef);
 }
@@ -969,11 +1002,30 @@ void M_NewGame(int choice)
 //
 //      M_Episode
 //
-int     epi;
-
 void M_DrawEpisode(void)
 {
-    V_DrawPatchDirect(54, 38, W_CacheLumpName(DEH_String("M_EPISOD"), PU_CACHE));
+    int		i;
+
+    if (W_CheckNumForName(DEH_String("M_EPISOD")) >= 0)
+	V_DrawPatchDirect(54, 38,
+			  W_CacheLumpName(DEH_String("M_EPISOD"), PU_CACHE));
+
+    // the names of those that have no picture
+    for (i = 0; ownepisodes && i < EpiDef.numitems; i++)
+	if (!OwnEpisodeMenu[i].name[0])
+	    M_WriteText(EpiDef.x, EpiDef.y + i*LINEHEIGHT + 4,
+			ownepisodename[i]);
+}
+
+// The game the menus have chosen: the first map of the episode, or where
+// a WAD's own episode starts.
+static void M_StartEpisode(skill_t skill)
+{
+    if (ownepisodes)
+	G_DeferedInitNew(skill, ownepisodestart[epi][0],
+			 ownepisodestart[epi][1]);
+    else
+	G_DeferedInitNew(skill,epi+1,1);
 }
 
 void M_VerifyNightmare(int key)
@@ -981,14 +1033,14 @@ void M_VerifyNightmare(int key)
     if (key != key_menu_confirm)
 	return;
 		
-    G_DeferedInitNew(nightmare,epi+1,1);
+    M_StartEpisode(nightmare);
     M_ClearMenus ();
 }
 
 void M_ChooseSkill(int choice)
 {
     // Skip nightmare confirmation on embedded devices (no keyboard for 'y')
-    G_DeferedInitNew(choice,epi+1,1);
+    M_StartEpisode(choice);
     M_ClearMenus ();
 }
 
@@ -1002,6 +1054,13 @@ void M_Episode(int choice)
 	return;
     }
 
+    if (ownepisodes)
+    {
+	epi = choice;
+	M_SetupNextMenu(&NewDef);
+	return;
+    }
+
     // Yet another hack...
     if ( (gamemode == registered)
 	 && (choice > 2))
@@ -1012,6 +1071,9 @@ void M_Episode(int choice)
     }
 	 
     epi = choice;
+    // SIGIL II without SIGIL: the fifth entry is the sixth episode
+    if (epi == 4 && haved1e6 && !haved1e5)
+	epi = 5;
     M_SetupNextMenu(&NewDef);
 }
 
@@ -2147,6 +2209,81 @@ void M_Ticker (void)
 //
 // M_Init
 //
+// One more episode for the menu, starting at a map.
+static void M_AddEpisode(menuitem_t *item, char *name, int episode, int map)
+{
+    int		n = EpiDef.numitems;
+
+    if (n == UMI_MAXEPISODES)
+	return;
+
+    OwnEpisodeMenu[n] = *item;
+    ownepisodename[n] = name;
+    ownepisodestart[n][0] = episode;
+    ownepisodestart[n][1] = map;
+    EpiDef.numitems++;
+}
+
+// The episodes that the WADs bring themselves (UMAPINFO), if they bring
+// any: the menu is made anew of the game's own episodes, unless a WAD
+// says they are not there, and of theirs.
+static void M_OwnEpisodes(void)
+{
+    int		i, j;
+    int		game = EpiDef.numitems;
+    char	name[9];
+
+    if (umi_numepisodes == 0 && !umi_episodes_cleared)
+	return;
+
+    EpiDef.numitems = 0;
+
+    if (!umi_episodes_cleared && gamemode != commercial)
+    {
+	for (i = 0; i < game && i < 4; i++)
+	    M_AddEpisode(&EpisodeMenu[i], "", i + 1, 1);
+
+	// SIGIL and SIGIL II of a release that does not list its episode
+	for (i = 5; i <= 6; i++)
+	{
+	    for (j = 0; j < umi_numepisodes; j++)
+		if (umi_episodes[j].episode == i && umi_episodes[j].map == 1)
+		    break;
+
+	    if (j == umi_numepisodes && (i == 5 ? haved1e5 : haved1e6))
+		M_AddEpisode(&EpisodeMenu[i - 1], "", i, 1);
+	}
+    }
+
+    for (i = 0; i < umi_numepisodes; i++)
+    {
+	menuitem_t	item = { 1, "", M_Episode, umi_episodes[i].key };
+
+	// (a WAD can list an episode of maps that another WAD has)
+	U_MapName(umi_episodes[i].episode, umi_episodes[i].map, name);
+
+	if (W_CheckNumForName(name) < 0)
+	    continue;
+
+	if (W_CheckNumForName(umi_episodes[i].patch) >= 0)
+	    M_StringCopy(item.name, umi_episodes[i].patch, sizeof(item.name));
+
+	M_AddEpisode(&item, umi_episodes[i].name,
+		     umi_episodes[i].episode, umi_episodes[i].map);
+    }
+
+    if (EpiDef.numitems == 0)
+    {
+	// nothing to choose from: the game's menu stays
+	EpiDef.numitems = game;
+	return;
+    }
+
+    ownepisodes = true;
+    EpiDef.menuitems = OwnEpisodeMenu;
+    NewDef.prevMenu = EpiDef.numitems > 1 ? &EpiDef : &MainDef;
+}
+
 void M_Init (void)
 {
     currentMenu = &MainDef;
@@ -2184,6 +2321,18 @@ void M_Init (void)
 	break;
     }
 
+    // SIGIL and SIGIL II add a fifth and a sixth episode (from Crispy Doom)
+    if (!haved1e5 && !haved1e6)
+    {
+	EpiDef.numitems = 4;
+    }
+    else if (haved1e5 != haved1e6)
+    {
+	EpiDef.numitems = 5;
+	if (haved1e6)
+	    EpiDef.menuitems = EpisodeMenuSII;
+    }
+
     // Versions of doom.exe before the Ultimate Doom release only had
     // three episodes; if we're emulating one of those then don't try
     // to show episode four. If we are, then do show episode four
@@ -2192,6 +2341,8 @@ void M_Init (void)
     {
 	EpiDef.numitems--;
     }
+
+    M_OwnEpisodes();
 
     //opldev = M_CheckParm("-opldev") > 0;
 }
