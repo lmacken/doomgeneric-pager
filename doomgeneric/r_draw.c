@@ -120,6 +120,8 @@ HOT_FUNC void R_DrawColumn (void)
     byte*		dest; 
     fixed_t		frac;
     fixed_t		fracstep;	 
+    const byte*		source;
+    const lighttable_t*	colormap;
  
     count = dc_yh - dc_yl; 
 
@@ -144,9 +146,18 @@ HOT_FUNC void R_DrawColumn (void)
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 
 
+    // The tables are read through locals. A pixel is written through a
+    // byte pointer, which may point at anything as far as the language
+    // goes, dc_source and dc_colormap themselves included: unless the
+    // compiler can prove otherwise it fetches both again for every pixel,
+    // and whether it can has changed with code that has nothing to do
+    // with drawing (see the notes, 20.8).
+    source = dc_source;
+    colormap = dc_colormap;
+
 #ifdef COLUMN_PREFETCH_ENABLED
     // Prefetch first texture access
-    __builtin_prefetch(&dc_source[(frac>>FRACBITS)&127], 0, 1);
+    __builtin_prefetch(&source[(frac>>FRACBITS)&127], 0, 1);
 #endif
 
     // Inner loop that does the actual texture mapping,
@@ -157,11 +168,11 @@ HOT_FUNC void R_DrawColumn (void)
 #ifdef COLUMN_PREFETCH_ENABLED
 	// Prefetch 8 pixels ahead in texture
 	if (count > 8)
-	    __builtin_prefetch(&dc_source[((frac + (fracstep << 3))>>FRACBITS)&127], 0, 1);
+	    __builtin_prefetch(&source[((frac + (fracstep << 3))>>FRACBITS)&127], 0, 1);
 #endif
 	// Re-map color indices from wall texture column
 	//  using a lighting/special effects LUT.
-	*dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
+	*dest = colormap[source[(frac>>FRACBITS)&127]];
 	
 	dest += SCREENWIDTH; 
 	frac += fracstep;
@@ -232,6 +243,8 @@ void R_DrawColumn (void)
 
 HOT_FUNC void R_DrawColumnLow (void) 
 { 
+    const byte*		source;
+    const lighttable_t*	colormap;
     int			count; 
     byte*		dest; 
     byte*		dest2;
@@ -264,10 +277,14 @@ HOT_FUNC void R_DrawColumnLow (void)
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep;
     
+    // (through locals: see R_DrawColumn)
+    source = dc_source;
+    colormap = dc_colormap;
+
     do 
     {
 	// Hack. Does not work corretly.
-	*dest2 = *dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
+	*dest2 = *dest = colormap[source[(frac>>FRACBITS)&127]];
 	dest += SCREENWIDTH;
 	dest2 += SCREENWIDTH;
 	frac += fracstep; 
@@ -448,6 +465,9 @@ byte*	translationtables;
 
 void R_DrawTranslatedColumn (void) 
 { 
+    const byte*		source;
+    const lighttable_t*	colormap;
+    const byte*		translation;
     int			count; 
     byte*		dest; 
     fixed_t		frac;
@@ -476,6 +496,11 @@ void R_DrawTranslatedColumn (void)
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 
 
     // Here we do an additional index re-mapping.
+    // (through locals: see R_DrawColumn)
+    source = dc_source;
+    colormap = dc_colormap;
+    translation = dc_translation;
+
     do 
     {
 	// Translation tables are used
@@ -483,7 +508,7 @@ void R_DrawTranslatedColumn (void)
 	//  used with PLAY sprites.
 	// Thus the "green" ramp of the player 0 sprite
 	//  is mapped to gray, red, black/indigo. 
-	*dest = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
+	*dest = colormap[translation[source[frac>>FRACBITS]]];
 	dest += SCREENWIDTH;
 	
 	frac += fracstep; 
@@ -492,6 +517,9 @@ void R_DrawTranslatedColumn (void)
 
 void R_DrawTranslatedColumnLow (void) 
 { 
+    const byte*		source;
+    const lighttable_t*	colormap;
+    const byte*		translation;
     int			count; 
     byte*		dest; 
     byte*		dest2; 
@@ -526,6 +554,11 @@ void R_DrawTranslatedColumnLow (void)
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 
 
     // Here we do an additional index re-mapping.
+    // (through locals: see R_DrawColumn)
+    source = dc_source;
+    colormap = dc_colormap;
+    translation = dc_translation;
+
     do 
     {
 	// Translation tables are used
@@ -533,8 +566,8 @@ void R_DrawTranslatedColumnLow (void)
 	//  used with PLAY sprites.
 	// Thus the "green" ramp of the player 0 sprite
 	//  is mapped to gray, red, black/indigo. 
-	*dest = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
-	*dest2 = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
+	*dest = colormap[translation[source[frac>>FRACBITS]]];
+	*dest2 = colormap[translation[source[frac>>FRACBITS]]];
 	dest += SCREENWIDTH;
 	dest2 += SCREENWIDTH;
 	
@@ -614,6 +647,8 @@ int			dscount;
 // Draws the actual span.
 HOT_FUNC void R_DrawSpan (void) 
 { 
+    const byte *source;
+    const lighttable_t *colormap;
     unsigned int position, step;
     byte *dest;
     int count;
@@ -647,6 +682,10 @@ HOT_FUNC void R_DrawSpan (void)
     // We do not check for zero spans here?
     count = ds_x2 - ds_x1;
 
+    // (through locals: see R_DrawColumn)
+    source = ds_source;
+    colormap = ds_colormap;
+
     do
     {
 	// Calculate current texture index in u,v.
@@ -656,7 +695,7 @@ HOT_FUNC void R_DrawSpan (void)
 
 	// Lookup pixel from flat texture tile,
 	//  re-index using light/colormap.
-	*dest++ = ds_colormap[ds_source[spot]];
+	*dest++ = colormap[source[spot]];
 
         position += step;
 
@@ -743,6 +782,8 @@ void R_DrawSpan (void)
 //
 HOT_FUNC void R_DrawSpanLow (void)
 {
+    const byte *source;
+    const lighttable_t *colormap;
     unsigned int position, step;
     unsigned int xtemp, ytemp;
     byte *dest;
@@ -774,6 +815,10 @@ HOT_FUNC void R_DrawSpanLow (void)
 
     dest = ylookup[ds_y] + columnofs[ds_x1];
 
+    // (through locals: see R_DrawColumn)
+    source = ds_source;
+    colormap = ds_colormap;
+
     do
     {
 	// Calculate current texture index in u,v.
@@ -783,8 +828,8 @@ HOT_FUNC void R_DrawSpanLow (void)
 
 	// Lowres/blocky mode does it twice,
 	//  while scale is adjusted appropriately.
-	*dest++ = ds_colormap[ds_source[spot]];
-	*dest++ = ds_colormap[ds_source[spot]];
+	*dest++ = colormap[source[spot]];
+	*dest++ = colormap[source[spot]];
 
 	position += step;
 
