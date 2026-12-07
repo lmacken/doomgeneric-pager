@@ -37,6 +37,7 @@
 
 // Data.
 #include "sounds.h"
+#include "u_mapinfo.h"
 
 
 
@@ -1730,7 +1731,24 @@ void A_BossDeath (mobj_t* mo)
     mobj_t*	mo2;
     line_t	junk;
     int		i;
+    boolean	ownaction = false;
 		
+    if (gamemapinfo != NULL
+     && (gamemapinfo->numbossactions > 0
+      || (gamemapinfo->flags & UMI_BOSSCLEAR)))
+    {
+	// The map's WAD says what the death of a boss does here (UMAPINFO),
+	// and that is all it does: nothing, if this is not one it names.
+	for (i=0 ; i<gamemapinfo->numbossactions ; i++)
+	    if (gamemapinfo->bossactions[i].type == mo->type)
+		break;
+
+	if (i == gamemapinfo->numbossactions)
+	    return;
+
+	ownaction = true;
+    }
+    else
     if ( gamemode == commercial)
     {
 	if (gamemap != 7)
@@ -1774,6 +1792,15 @@ void A_BossDeath (mobj_t* mo)
     }
 	
     // victory!
+    if (ownaction)
+    {
+	for (i=0 ; i<gamemapinfo->numbossactions ; i++)
+	    if (gamemapinfo->bossactions[i].type == mo->type)
+		P_BossSpecialLine (gamemapinfo->bossactions[i].special,
+				   gamemapinfo->bossactions[i].tag, mo);
+	return;
+    }
+
     if ( gamemode == commercial)
     {
 	if (gamemap == 7)

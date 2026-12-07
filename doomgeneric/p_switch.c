@@ -205,6 +205,10 @@ P_ChangeSwitchTexture
     if (!useAgain)
 	line->special = 0;
 
+    // no switch to show on a line that is not of the map (P_BossSpecialLine)
+    if (line < lines || line >= lines + numlines)
+	return;
+
     texTop = sides[line->sidenum[0]].toptexture;
     texMid = sides[line->sidenum[0]].midtexture;
     texBot = sides[line->sidenum[0]].bottomtexture;
@@ -291,8 +295,34 @@ P_UseSpecialLine
     }
 
     
+    if (p_bossaction)
+    {
+	// Not for the line that stands in when a boss has died: a door
+	// that is the line's own, and one that asks for a key.
+	switch(line->special)
+	{
+	  case 1:
+	  case 26:
+	  case 27:
+	  case 28:
+	  case 31:
+	  case 32:
+	  case 33:
+	  case 34:
+	  case 99:
+	  case 117:
+	  case 118:
+	  case 133:
+	  case 134:
+	  case 135:
+	  case 136:
+	  case 137:
+	    return false;
+	}
+    }
+
     // Switches that other things can activate.
-    if (!thing->player)
+    if (!thing->player && !p_bossaction)
     {
 	// never open secret doors
 	if (line->flags & ML_SECRET)

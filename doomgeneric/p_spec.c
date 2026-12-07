@@ -499,19 +499,34 @@ P_FindMinSurroundingLight
 // Called every time a thing origin is about
 //  to cross a line with a non 0 special.
 //
-void
-P_CrossSpecialLine
-( int		linenum,
+// P_BossSpecialLine is at work: the line is not one of the map's, and
+// the special is set off whatever the thing is. Asked by P_UseSpecialLine
+// too.
+boolean		p_bossaction;
+
+static void
+P_CrossLine
+( line_t*	line,
   int		side,
   mobj_t*	thing )
 {
-    line_t*	line;
     int		ok;
 
-    line = &lines[linenum];
+    if (p_bossaction)
+    {
+	// what moves the thing that crosses is not for a boss that died
+	switch (line->special)
+	{
+	  case 39:
+	  case 97:
+	  case 125:
+	  case 126:
+	    return;
+	}
+    }
     
     //	Triggers that other things can activate
-    if (!thing->player)
+    if (!thing->player && !p_bossaction)
     {
 	// Things that should NOT trigger specials...
 	switch(thing->type)
@@ -960,6 +975,42 @@ P_CrossSpecialLine
     }
 }
 
+
+
+void
+P_CrossSpecialLine
+( int		linenum,
+  int		side,
+  mobj_t*	thing )
+{
+    P_CrossLine (&lines[linenum], side, thing);
+}
+
+//
+// P_BossSpecialLine
+// A line special with its tag, set off for a thing that has died: the
+// action a WAD gives the death of the last boss of a kind (UMAPINFO,
+// "bossaction"). The special may be one for a switch or one for a line
+// that is walked over; each of the two knows only its own.
+//
+void
+P_BossSpecialLine
+( int		special,
+  int		tag,
+  mobj_t*	thing )
+{
+    line_t	junk;
+
+    // a line to stand in, with what a special may look at in a line
+    junk = *lines;
+    junk.special = special;
+    junk.tag = tag;
+
+    p_bossaction = true;
+    P_UseSpecialLine (thing, &junk, 0);
+    P_CrossLine (&junk, 0, thing);
+    p_bossaction = false;
+}
 
 
 //

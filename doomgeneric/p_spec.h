@@ -56,6 +56,15 @@ P_ShootSpecialLine
 ( mobj_t*	thing,
   line_t*	line );
 
+// A special and its tag for a thing that has died (UMAPINFO)
+void
+P_BossSpecialLine
+( int		special,
+  int		tag,
+  mobj_t*	thing );
+
+extern boolean	p_bossaction;
+
 void
 P_CrossSpecialLine
 ( int		linenum,
