@@ -22,7 +22,9 @@
 
 
 
-#define MAXVISSPRITES  	256  // Increased from 128 for complex maps
+// Vanilla: 128. A sprite that finds the table full is not drawn. Measured
+// as for MAXVISPLANES (r_plane.c): at most 293 (Master Levels, MAP10).
+#define MAXVISSPRITES  	512
 
 extern vissprite_t	vissprites[MAXVISSPRITES];
 extern vissprite_t*	vissprite_p;

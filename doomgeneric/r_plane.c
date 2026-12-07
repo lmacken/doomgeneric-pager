@@ -73,8 +73,12 @@ static int		visplane_expansions = 0;
 
 #else
 
-// Fixed limit (increased from vanilla 128 for SIGIL)
-#define MAXVISPLANES	512
+// Fixed limit. Vanilla: 128. What the maps ask for, with the camera where
+// each thing of each map stands and looking eight ways (-sweep in the test
+// build, at 480 columns): at most 203 in DOOM, DOOM II, TNT, Plutonia and
+// the Master Levels, 388 in No Rest for the Living, 503 in SIGIL II and 591
+// in SIGIL (its sixth map).
+#define MAXVISPLANES	1024
 visplane_t		visplanes[MAXVISPLANES];
 
 #endif
@@ -358,7 +362,7 @@ R_FindPlane
     if (check < lastvisplane)
 	return check;
 		
-    if (lastvisplane - visplanes == MAXVISPLANES)
+    if (lastvisplane - visplanes >= MAXVISPLANES)
 	I_Error ("R_FindPlane: no more visplanes");
 		
     lastvisplane++;
@@ -447,6 +451,11 @@ R_CheckPlane
 #endif
 	
     // make a new visplane
+#ifndef ADAPTIVE_VISPLANES
+    // vanilla writes past the table here and goes on
+    if (lastvisplane - visplanes >= MAXVISPLANES)
+	I_Error ("R_CheckPlane: no more visplanes");
+#endif
     lastvisplane->height = pl->height;
     lastvisplane->picnum = pl->picnum;
     lastvisplane->lightlevel = pl->lightlevel;

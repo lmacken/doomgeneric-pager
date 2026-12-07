@@ -48,7 +48,10 @@
 #define SIL_TOP			2
 #define SIL_BOTH		3
 
-#define MAXDRAWSEGS		512  // Increased from 256 for complex maps
+// Vanilla: 256. A wall that finds the table full is not drawn. Measured as
+// for MAXVISPLANES (r_plane.c): at most 302 in the id games, 1044 in No
+// Rest for the Living, 1235 in SIGIL II, 1777 in SIGIL.
+#define MAXDRAWSEGS		4096
 
 
 

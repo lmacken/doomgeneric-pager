@@ -228,7 +228,10 @@ static char     savedescription[32];
 mobj_t*		bodyque[BODYQUESIZE]; 
 int		bodyqueslot; 
  
-int             vanilla_savegame_limit = 1;
+// Vanilla stops with "Savegame buffer overrun" when a game takes more than
+// 180224 bytes to save. Nothing here has such a buffer and the engine loads
+// what it writes; the larger maps of SIGIL and SIGIL II need up to 218000.
+int             vanilla_savegame_limit = 0;
 int             vanilla_demo_limit = 1;
  
 int G_CmdChecksum (ticcmd_t* cmd) 
