@@ -88,8 +88,10 @@ static channel_t *channels;
 int sfxVolume = 8;
 
 // Maximum volume of music. 
+// On the Pager the music slider starts at the top: the buzzer is quiet,
+// and there is no music at all unless it is turned on (the Pager extras).
 
-int musicVolume = 8;
+int musicVolume = 15;
 
 // Internal volume level, ranging from 0-127
 
