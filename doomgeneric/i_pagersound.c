@@ -37,6 +37,12 @@
  *              player (i_oplmusic.c, the WAD's GENMIDI patches) on a software
  *              OPL2 (DBOPL). MUS and MIDI lumps.
  *     Music can be ducked under effects (-musduck).
+ *     The game does not leave the choice to these options: the player
+ *     picks, on the "Pager extras" page, no music (which is what a first
+ *     start begins with) or one of four setups of the two synths, and the
+ *     song that is on starts again in it (I_PagerSound_SetMusic, -music in
+ *     pager_extras.c). The options below still count there: one that is
+ *     given stays as given in every setup.
  *   - Everything then goes through the shaping the stock `pwmplay` uses for
  *     MP3s: high-pass, a boost at the buzzer's resonance, soft clip.
  *
@@ -57,7 +63,10 @@
  *                      2 = on top of them (default 0)
  *   -sndpcgain <pct>   their level (default 100)
  *   -sndpcoct <n>      shift them up n octaves (default 0)
- *   -mussynth <name>   pulse or opl (default pulse)
+ *   -mussynth <name>   pulse or opl (default pulse; in the game, what
+ *                      the setup chosen with -music says, and so for the
+ *                      other -mus options that a setup sets: -mustranspose,
+ *                      -musdrive, -musduck, -mushpf, -musvoices, -musdrums)
  *   -musgain <pct>     music level relative to effects (default 100). At 0,
  *                      or with the game's music volume at 0, the synth is
  *                      not run at all
@@ -86,7 +95,9 @@
  * music comes back, the automatic gain) runs faster as -sndrate goes up:
  * the figures in the comments are for 16 kHz.
  *   -sndtrace <file>   no sound: write what the game asked for, one event
- *                      per line, for tools/sndlab to replay
+ *                      per line, for tools/sndlab to replay. The songs are
+ *                      in it whether or not the setup plays them, and so
+ *                      is each change of setup
  *
  * If the PCM device is missing (older firmware) Init fails and DOOM runs
  * silent, exactly as before.
@@ -403,7 +414,26 @@ static void bq_set(biquad_t *q, double b0, double b1, double b2,
     q->on = true;
 }
 
-/* RBJ cookbook filters. Floating point is fine here: init time only. */
+/* RBJ cookbook filters. Floating point is fine here: they are set up when
+   the game starts, and the music's again when its setup is changed. */
+
+/* -mushpf. Called with mix_lock held once the mixer runs. */
+static void InitMusicFilter(void)
+{
+    int top = (int) out_rate * 2 / 5;
+
+    if (mus_hpf_hz > top) mus_hpf_hz = top;
+
+    bq_mus_hpf.on = false;
+
+    if (mus_hpf_hz > 0)
+    {
+        double w = 2.0 * M_PI * mus_hpf_hz / out_rate;
+        double al = sin(w) / (2.0 * 0.7071), c = cos(w);
+        bq_set(&bq_mus_hpf, (1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
+    }
+}
+
 static void InitFilters(void)
 {
     /* A high-pass at half the rate passes nothing at all (-sndrate 8000
@@ -412,17 +442,11 @@ static void InitFilters(void)
     int top = (int) out_rate * 2 / 5;
 
     if (hpf_hz > top) hpf_hz = top;
-    if (mus_hpf_hz > top) mus_hpf_hz = top;
     if (split_hz > top) split_hz = top;
 
-    bq_hpf.on = bq_boost.on = bq_mus_hpf.on = false;
+    bq_hpf.on = bq_boost.on = false;
 
-    if (mus_hpf_hz > 0)
-    {
-        double w = 2.0 * M_PI * mus_hpf_hz / out_rate;
-        double al = sin(w) / (2.0 * 0.7071), c = cos(w);
-        bq_set(&bq_mus_hpf, (1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
-    }
+    InitMusicFilter();
 
     if (fx_mode == FX_SPLIT)
     {
@@ -712,6 +736,29 @@ static int mus_drive_pct = 100;
 static int mus_duck_pct = 100;
 static int mus_os = 1;
 
+/* The setups of the "Pager extras" page (I_PagerSound_SetMusic, modes 1
+   to 4; 0 is no music): the four that were compared by ear on the buzzer,
+   each as it was played in the game then, with the music stepping back to
+   a quarter while effects sound. An option given on the command line
+   stays as given, in any of them. */
+typedef struct {
+    int synth, transpose, drive_pct, hpf_hz, nvoices, drums, duck_pct;
+} mus_setup_t;
+
+static const mus_setup_t mus_setups[PAGER_MUSIC_MODES - 1] = {
+    { SYNTH_PULSE, 24, 100,    0, 2, 0, 25 },   /* two square-wave voices */
+    { SYNTH_PULSE, 24, 100,    0, 3, 1, 25 },   /* three, and noise for drums */
+    { SYNTH_OPL,    0, 600, 1000, 0, 0, 25 },   /* OPL, its bass filtered out
+                                                   ahead of the clipper */
+    { SYNTH_OPL,    0, 300,    0, 0, 0, 25 },   /* OPL, the bass left to the
+                                                   clipper: fuzzy */
+};
+
+static int mus_mode = -1;           /* as last asked for; -1: never, and the
+                                       music is what the options say */
+static boolean mus_off;             /* mode 0: no song is started */
+static boolean opl_ready;           /* the OPL player is up (it stays up) */
+
 #define MUS_SAT 24000               /* ceiling of the music's own clipper */
 
 /* ---- music: MUS sequencer + pulse-wave synth ----------------------------- */
@@ -722,8 +769,11 @@ static int mus_os = 1;
                                        ~10000 at the default music volume */
 #define MUS_PERC     15             /* percussion channel */
 
+/* A song as the game registered it: a copy of its lump, MUS or MIDI. */
 typedef struct {
     int len;
+    void *opl;                      /* the OPL player's reading of it, while
+                                       it plays there */
     uint8_t data[];
 } mus_song_t;
 
@@ -737,7 +787,9 @@ typedef struct {
 } mus_voice_t;
 
 static mus_voice_t mus_voices[MUS_VOICES];
-static mus_song_t *mus_song;        /* song being played */
+static mus_song_t *mus_song;        /* the song that is on: the last one the
+                                       game started and has not stopped,
+                                       whether or not anything plays it */
 static const uint8_t *mus_ptr, *mus_start, *mus_end;
 static boolean mus_playing, mus_looping, mus_paused, mus_progress;
 static int mus_volume = 64;         /* 0..127 from the game */
@@ -1771,9 +1823,249 @@ sound_module_t pager_sound_module =
 /* The game sets this module up whether or not Init succeeded, and calls it
    regardless: everything below checks music_ready.
 
-   With the OPL synth these are wrappers around Chocolate Doom's player;
-   they hold mix_lock across each call, because the mixer thread runs the
-   player's timer callbacks and the chip (see opl_pager.c). */
+   The game's handle for a song is a copy of its lump. Which synth plays it
+   is this module's business and can change while it plays
+   (I_PagerSound_SetMusic), so the OPL player's own reading of a song is
+   made when the song starts there and dropped when it stops.
+
+   The OPL player is Chocolate Doom's. Calls into it hold mix_lock, because
+   the mixer thread runs the player's timer callbacks and the chip (see
+   opl_pager.c); the two that do not are setting it up and having it read a
+   song, which take long and touch nothing that is playing. Only the game's
+   thread starts, stops or switches anything: the mixer plays. */
+
+static boolean trace_music;         /* -sndtrace: a song is on in the trace */
+
+static boolean Given(char *option)
+{
+    return M_CheckParmWithArgs(option, 1) > 0;
+}
+
+/* The MUS score in a song, for the pulse synth. False for anything else:
+   a MIDI lump (PWADs), which only the OPL player's sequencer reads. */
+static boolean MusScore(const mus_song_t *song, unsigned int *start,
+                        unsigned int *len)
+{
+    if (song->len < 16 || memcmp(song->data, "MUS\x1a", 4) != 0)
+        return false;
+
+    *len = song->data[4] | (song->data[5] << 8);
+    *start = song->data[6] | (song->data[7] << 8);
+    if (*start >= (unsigned int) song->len)
+        return false;
+    if (*len > song->len - *start)
+        *len = song->len - *start;
+    return true;
+}
+
+/* Have the synth that is to play ready. The pulse voices need nothing.
+   The OPL player is set up the first time it is wanted (0.2 s on the
+   Pager, for the chip's tables) and stays. Not under mix_lock: the mixer
+   keeps away from a synth that plays nothing. */
+static void MusSynthUp(void)
+{
+    if (mus_synth == SYNTH_OPL && !opl_ready)
+    {
+        int genmidi = W_CheckNumForName("GENMIDI");
+
+        /* i_oplmusic.c checks the lump's header and takes the rest on
+           trust: 8 bytes, 175 instruments of 36 and as many names of 32 */
+        if (genmidi < 0 || W_LumpLength(genmidi) < 8 + 175 * (36 + 32))
+        {
+            fprintf(stderr, "I_PagerMusic: no GENMIDI lump, or not a whole one\n");
+        }
+        else
+        {
+            OPL_SetSampleRate(out_rate);
+            OPL_Pager_SetOversample(mus_os);
+            opl_transpose = mus_transpose;
+            opl_ready = music_opl_module.Init();
+        }
+
+        if (opl_ready)
+        {
+            /* The chip always plays at full volume: the game's volume is
+               applied in music_mix, after the clipper */
+            music_opl_module.SetMusicVolume(127);
+        }
+        else
+        {
+            fprintf(stderr, "I_PagerMusic: OPL not available, using the pulse synth\n");
+            pthread_mutex_lock(&mix_lock);
+            mus_synth = SYNTH_PULSE;
+            if (!mus_transpose_set)
+                mus_transpose = 24;
+            if (!mus_drive_set)
+                mus_drive_pct = 100;
+            pthread_mutex_unlock(&mix_lock);
+        }
+    }
+
+    if (mus_synth == SYNTH_OPL)
+        printf("I_PagerMusic: OPL2 at %u Hz, transpose %+d, drive %d%%, "
+               "ducked to %d%%\n", out_rate * mus_os, mus_transpose,
+               mus_drive_pct, mus_duck_pct);
+    else
+        printf("I_PagerMusic: pulse synth, %d voices, %d%% duty, transpose %+d\n",
+               mus_nvoices, mus_duty_pct, mus_transpose);
+}
+
+/* The OPL player's reading of the song that is on, if it is to play
+   there. Not under mix_lock (the conversion goes through a file); nothing
+   plays the song meanwhile. */
+static void MusPrepare(void)
+{
+    mus_song_t *song = mus_song;
+
+    if (song == NULL || mus_off || mus_synth != SYNTH_OPL || !opl_ready
+        || song->opl != NULL)
+        return;
+
+    song->opl = music_opl_module.RegisterSong(song->data, song->len);
+
+    /* A MIDI file can claim no ticks to the beat, and the player divides
+       by them */
+    if (song->opl != NULL && MIDI_GetFileTimeDivision(song->opl) == 0)
+    {
+        fprintf(stderr, "I_PagerMusic: MIDI file with a time division of 0\n");
+        music_opl_module.UnRegisterSong(song->opl);
+        song->opl = NULL;
+    }
+}
+
+/* Start the song that is on, from its beginning, in the synth that is to
+   play. Called with mix_lock held, after MusPrepare. */
+static void MusStart(void)
+{
+    mus_song_t *song = mus_song;
+    unsigned int score_len, score_start;
+    int i;
+
+    mus_playing = false;
+    if (song == NULL || mus_off)
+        return;
+
+    if (mus_synth == SYNTH_OPL)
+    {
+        if (song->opl == NULL)
+            return;
+        music_opl_module.PlaySong(song->opl, mus_looping);
+        /* The setup was changed while the game has its music paused: the
+           song waits, as the one before it did */
+        if (mus_paused)
+            music_opl_module.PauseMusic();
+        opl_quiet = 0;
+        mus_playing = true;
+        return;
+    }
+
+    if (mus_tick_fp == 0 || !MusScore(song, &score_start, &score_len))
+        return;
+
+    MusAllOff();
+    mus_start = mus_ptr = song->data + score_start;
+    mus_end = mus_start + score_len;
+    mus_progress = false;
+    mus_delay_fp = 0;
+    for (i = 0; i < 16; i++)
+    {
+        mus_chan_vol[i] = 100;
+        mus_chan_vel[i] = 127;
+        mus_chan_bend[i] = 0;
+    }
+    mus_playing = true;
+}
+
+/* Stop what plays. The song stays the one that is on. Called with
+   mix_lock held. */
+static void MusHalt(void)
+{
+    mus_song_t *song = mus_song;
+
+    if (song != NULL && song->opl != NULL)
+    {
+        /* the player is left running: a song is paused, not the player */
+        if (mus_paused)
+            music_opl_module.ResumeMusic();
+        music_opl_module.StopSong();
+        music_opl_module.UnRegisterSong(song->opl);
+        song->opl = NULL;
+    }
+    mus_playing = false;
+    MusAllOff();
+}
+
+/* Put mus_mode into effect (I_PagerSound_SetMusic). */
+static void MusSetMode(void)
+{
+    const mus_setup_t *s = mus_mode > 0 ? &mus_setups[mus_mode - 1] : NULL;
+
+    pthread_mutex_lock(&mix_lock);
+    MusHalt();
+    mus_off = s == NULL;
+    if (s != NULL)
+    {
+        if (!Given("-mussynth"))
+            mus_synth = s->synth;
+        if (!Given("-mustranspose"))
+            mus_transpose = s->transpose;
+        if (!Given("-musdrive"))
+            mus_drive_pct = s->drive_pct;
+        if (!Given("-mushpf"))
+            mus_hpf_hz = s->hpf_hz;
+        if (!Given("-musduck"))
+            mus_duck_pct = s->duck_pct;
+        if (s->synth == SYNTH_PULSE)
+        {
+            if (!Given("-musvoices"))
+                mus_nvoices = s->nvoices;
+            if (!Given("-musdrums"))
+                mus_drums = s->drums;
+        }
+        /* A trace is of what the game asked for, not of how it sounds:
+           the pulse synth is enough for it, as in I_Pager_InitSound */
+        if (trace_fp != NULL)
+            mus_synth = SYNTH_PULSE;
+        if (mus_synth == SYNTH_OPL)
+            opl_transpose = mus_transpose;
+        InitMusicFilter();
+        duck_q12 = 4096;
+    }
+    pthread_mutex_unlock(&mix_lock);
+
+    if (s == NULL)
+    {
+        printf("I_PagerMusic: off\n");
+        return;
+    }
+
+    MusSynthUp();
+    MusPrepare();
+
+    pthread_mutex_lock(&mix_lock);
+    MusStart();
+    pthread_cond_signal(&mix_wake);
+    pthread_mutex_unlock(&mix_lock);
+}
+
+void I_PagerSound_SetMusic(int mode)
+{
+    if (mode < 0)
+        mode = 0;
+    if (mode >= PAGER_MUSIC_MODES)
+        mode = PAGER_MUSIC_MODES - 1;
+
+    if (mode == mus_mode)
+        return;
+    mus_mode = mode;
+
+    if (trace_fp != NULL)
+        Trace("musicmode %d", mode);
+
+    /* Before Init, or with no music to be had, it is only kept */
+    if (music_ready)
+        MusSetMode();
+}
 
 static boolean I_Pager_InitMusic(void)
 {
@@ -1788,43 +2080,7 @@ static boolean I_Pager_InitMusic(void)
     if (!snd_ready)
         return false;
 
-    if (mus_synth == SYNTH_OPL)
-    {
-        boolean ok = false;
-
-        int genmidi = W_CheckNumForName("GENMIDI");
-
-        /* i_oplmusic.c checks the lump's header and takes the rest on
-           trust: 8 bytes, 175 instruments of 36 and as many names of 32 */
-        if (genmidi < 0 || W_LumpLength(genmidi) < 8 + 175 * (36 + 32))
-        {
-            fprintf(stderr, "I_PagerMusic: no GENMIDI lump, or not a whole one\n");
-        }
-        else
-        {
-            OPL_SetSampleRate(out_rate);
-            OPL_Pager_SetOversample(mus_os);
-            opl_transpose = mus_transpose;
-            ok = music_opl_module.Init();
-        }
-
-        if (ok)
-        {
-            printf("I_PagerMusic: OPL2 at %u Hz, transpose %+d, drive %d%%, "
-                   "ducked to %d%%\n", out_rate * mus_os, mus_transpose,
-                   mus_drive_pct, mus_duck_pct);
-            music_ready = true;
-            return true;
-        }
-
-        fprintf(stderr, "I_PagerMusic: OPL not available, using the pulse synth\n");
-        mus_synth = SYNTH_PULSE;
-        if (!mus_transpose_set)
-            mus_transpose = 24;
-        if (!mus_drive_set)
-            mus_drive_pct = 100;
-    }
-
+    /* What the pulse voices need, whichever synth plays first */
     for (n = 0; n < 128; n++)
         mus_note_inc[n] = (uint32_t) (440.0 * pow(2.0, (n - 69) / 12.0)
                                       / out_rate * 4294967296.0);
@@ -1833,9 +2089,14 @@ static boolean I_Pager_InitMusic(void)
         mus_bend_mul[n] = pow(2.0, (n - 128) / 768.0);
     mus_tick_fp = (uint32_t) (((uint64_t) out_rate << 16) / MUS_TICKRATE);
 
-    printf("I_PagerMusic: pulse synth, %d voices, %d%% duty, transpose %+d\n",
-           mus_nvoices, mus_duty_pct, mus_transpose);
     music_ready = true;
+
+    /* A setup that was chosen before this (I_PagerSound_SetMusic), or
+       else the synth the options name */
+    if (mus_mode >= 0)
+        MusSetMode();
+    else
+        MusSynthUp();
     return true;
 }
 
@@ -1844,15 +2105,15 @@ static void I_Pager_StopSong(void)
     if (!music_ready)
         return;
 
-    if (trace_fp != NULL && mus_playing)
+    if (trace_fp != NULL && trace_music)
+    {
         Trace("music stop");
+        trace_music = false;
+    }
 
     pthread_mutex_lock(&mix_lock);
-    if (mus_synth == SYNTH_OPL)
-        music_opl_module.StopSong();
-    mus_playing = false;
+    MusHalt();
     mus_song = NULL;
-    MusAllOff();
     pthread_mutex_unlock(&mix_lock);
 }
 
@@ -1864,8 +2125,11 @@ static void I_Pager_ShutdownMusic(void)
 
         pthread_mutex_lock(&mix_lock);
         music_ready = false;
-        if (mus_synth == SYNTH_OPL)
+        if (opl_ready)
+        {
             music_opl_module.Shutdown();
+            opl_ready = false;
+        }
         pthread_mutex_unlock(&mix_lock);
     }
 
@@ -1883,8 +2147,6 @@ static void I_Pager_SetMusicVolume(int volume)
 
     pthread_mutex_lock(&mix_lock);
     mus_volume = volume < 0 ? 0 : volume > 127 ? 127 : volume;
-    if (mus_synth == SYNTH_OPL)
-        music_opl_module.SetMusicVolume(127);   /* ours is in music_mix */
     pthread_cond_signal(&mix_wake);             /* up from 0: play on */
     pthread_mutex_unlock(&mix_lock);
 }
@@ -1895,7 +2157,7 @@ static void I_Pager_PauseSong(void)
         return;
 
     pthread_mutex_lock(&mix_lock);
-    if (mus_synth == SYNTH_OPL && !mus_paused)
+    if (!mus_paused && mus_song != NULL && mus_song->opl != NULL)
         music_opl_module.PauseMusic();
     mus_paused = true;
     pthread_mutex_unlock(&mix_lock);
@@ -1907,7 +2169,7 @@ static void I_Pager_ResumeSong(void)
         return;
 
     pthread_mutex_lock(&mix_lock);
-    if (mus_synth == SYNTH_OPL && mus_paused)
+    if (mus_paused && mus_song != NULL && mus_song->opl != NULL)
         music_opl_module.ResumeMusic();
     mus_paused = false;
     pthread_cond_signal(&mix_wake);
@@ -1918,33 +2180,16 @@ static void *I_Pager_RegisterSong(void *data, int len)
 {
     mus_song_t *song;
 
-    if (!music_ready)
+    if (!music_ready || data == NULL || len <= 0)
         return NULL;
 
-    /* Converts and parses the score; touches neither chip nor player */
-    if (mus_synth == SYNTH_OPL)
-    {
-        void *handle = music_opl_module.RegisterSong(data, len);
-
-        /* A MIDI file can claim no ticks to the beat, and the player
-           divides by them */
-        if (handle != NULL && MIDI_GetFileTimeDivision(handle) == 0)
-        {
-            fprintf(stderr, "I_PagerMusic: MIDI file with a time division of 0\n");
-            music_opl_module.UnRegisterSong(handle);
-            return NULL;
-        }
-        return handle;
-    }
-
-    /* Only DMX MUS; MIDI lumps (PWADs) need the OPL player's sequencer */
-    if (len < 16 || memcmp(data, "MUS\x1a", 4) != 0)
-        return NULL;
-
+    /* Our own copy: the lump is the game's to release, and a change of
+       setup starts the song again from it */
     song = malloc(sizeof(*song) + len);
     if (song == NULL)
         return NULL;
     song->len = len;
+    song->opl = NULL;
     memcpy(song->data, data, len);
     return song;
 }
@@ -1953,14 +2198,6 @@ static void I_Pager_UnRegisterSong(void *handle)
 {
     if (!music_ready || handle == NULL)
         return;
-
-    if (mus_synth == SYNTH_OPL)
-    {
-        pthread_mutex_lock(&mix_lock);
-        music_opl_module.UnRegisterSong(handle);
-        pthread_mutex_unlock(&mix_lock);
-        return;
-    }
 
     if (mus_song == handle)
         I_Pager_StopSong();
@@ -1971,56 +2208,30 @@ static void I_Pager_PlaySong(void *handle, boolean looping)
 {
     mus_song_t *song = handle;
     unsigned int score_len, score_start;
-    int i;
 
     if (!music_ready || handle == NULL)
         return;
 
-    if (mus_synth == SYNTH_OPL)
+    /* what the game asked for, whatever plays it or does not */
+    if (trace_fp != NULL && MusScore(song, &score_start, &score_len))
     {
-        pthread_mutex_lock(&mix_lock);
-        /* The game starts songs while paused (pause, then load a game) and
-           does not resume first. A new song always plays. */
-        if (mus_paused)
-            music_opl_module.ResumeMusic();
-        music_opl_module.PlaySong(handle, looping);
-        mus_playing = true;
-        mus_paused = false;
-        opl_quiet = 0;
-        pthread_cond_signal(&mix_wake);
-        pthread_mutex_unlock(&mix_lock);
-        return;
-    }
-
-    if (mus_tick_fp == 0)
-        return;
-
-    score_len = song->data[4] | (song->data[5] << 8);
-    score_start = song->data[6] | (song->data[7] << 8);
-    if (score_start >= (unsigned int) song->len)
-        return;
-    if (score_len > song->len - score_start)
-        score_len = song->len - score_start;
-
-    if (trace_fp != NULL)
         Trace("music %d %d", song->len, looping);
+        trace_music = true;
+    }
 
     pthread_mutex_lock(&mix_lock);
-    MusAllOff();
+    MusHalt();
     mus_song = song;
-    mus_start = mus_ptr = song->data + score_start;
-    mus_end = mus_start + score_len;
     mus_looping = looping;
+    /* The game starts songs while paused (pause, then load a game) and
+       does not resume first. A new song always plays. */
     mus_paused = false;
-    mus_progress = false;
-    mus_delay_fp = 0;
-    for (i = 0; i < 16; i++)
-    {
-        mus_chan_vol[i] = 100;
-        mus_chan_vel[i] = 127;
-        mus_chan_bend[i] = 0;
-    }
-    mus_playing = true;
+    pthread_mutex_unlock(&mix_lock);
+
+    MusPrepare();
+
+    pthread_mutex_lock(&mix_lock);
+    MusStart();
     pthread_cond_signal(&mix_wake);
     pthread_mutex_unlock(&mix_lock);
 }
@@ -2033,8 +2244,8 @@ static boolean I_Pager_MusicIsPlaying(void)
         return false;
 
     pthread_mutex_lock(&mix_lock);
-    playing = mus_synth == SYNTH_OPL ? music_opl_module.MusicIsPlaying()
-                                     : mus_playing;
+    playing = mus_song != NULL && mus_song->opl != NULL
+            ? music_opl_module.MusicIsPlaying() : mus_playing;
     pthread_mutex_unlock(&mix_lock);
     return playing;
 }
