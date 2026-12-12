@@ -412,7 +412,8 @@ menuitem_t ExtrasMenu[PGX_COUNT]=
     {2,"",M_ChangeExtra,'m'},
     {2,"",M_ChangeExtra,'c'},
     {2,"",M_ChangeExtra,'v'},
-    {2,"",M_ChangeExtra,'l'}
+    {2,"",M_ChangeExtra,'l'},
+    {2,"",M_ChangeExtra,'i'}
 };
 
 menu_t  ExtrasDef =
@@ -421,7 +422,7 @@ menu_t  ExtrasDef =
     &OptionsDef,
     ExtrasMenu,
     M_DrawExtras,
-    64,40,
+    64,28,      // eight rows between the title and the line of help
     0
 };
 
@@ -1117,7 +1118,7 @@ void M_DrawExtras(void)
     char *help = (char *) pgx[itemOn].help;
     int i;
 
-    M_WriteText(160 - M_StringWidth(title) / 2, 20, title);
+    M_WriteText(160 - M_StringWidth(title) / 2, 12, title);
 
     for (i = 0; i < PGX_COUNT; i++)
     {

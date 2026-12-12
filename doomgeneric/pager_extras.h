@@ -18,6 +18,7 @@ typedef enum
     PGX_CROSSHAIR,
     PGX_VIBRATE,
     PGX_LEDS,
+    PGX_MUSIC,
     PGX_COUNT
 } pgx_id_t;
 
@@ -40,6 +41,7 @@ extern pgx_t pgx[PGX_COUNT];
 #define pgx_crosshair   (pgx[PGX_CROSSHAIR].value)   // 1 on, 2 shows a target
 #define pgx_vibrate     (pgx[PGX_VIBRATE].value)     // 1 hits, 2 guns and pickups too
 #define pgx_leds        (pgx[PGX_LEDS].value)
+#define pgx_music       (pgx[PGX_MUSIC].value)       // 0 none, or a setup of i_pagersound.c
 
 // Defaults, then the command line, then the -features file.
 void PGX_Init (void);

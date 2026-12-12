@@ -13,10 +13,10 @@
 //                      ever.
 //   -autouse <0|1>     open the door or press the switch the player walks
 //                      up to: not exits, and not without the key (default
-//                      0). In G_BuildTiccmd too, with P_AutoUseLine.
+//                      1). In G_BuildTiccmd too, with P_AutoUseLine.
 //   -autosave <0|1>    save at the start of every level; dying then goes
 //                      back to the last save of the level instead of a
-//                      pistol start (default 0). In g_game.c; never in a
+//                      pistol start (default 1). In g_game.c; never in a
 //                      demo or a net game.
 //   -secrets <0|1>     say so when a secret is found (default 0). In
 //                      p_spec.c.
@@ -27,6 +27,14 @@
 //                      from p_inter.c and p_pspr.c.
 //   -leds <0|1>        the D-pad lights flash red when hurt, and are dark
 //                      otherwise (default 1). Here.
+//   -music <0-4>       music on the buzzer, which has no bass: an
+//                      experiment, and off unless asked for (default 0).
+//                      1: two square-wave voices; 2: three of them,
+//                      and noise for drums; 3: the Sound Blaster's OPL
+//                      chip in software; 4: the same with its bass left
+//                      in, which comes out as fuzz. In i_pagersound.c,
+//                      where the four setups are (I_PagerSound_SetMusic):
+//                      the song that is on starts again in the new one.
 //   -fxlog <file>      note every switch of the motor and the lights there
 //
 //   -features <file>   remember what is changed in the menu in this file.
@@ -51,6 +59,7 @@
 #include <unistd.h>
 
 #include "doomstat.h"
+#include "i_pagersound.h"
 #include "i_video.h"
 #include "m_argv.h"
 #include "m_misc.h"
@@ -65,16 +74,18 @@
 static const char *const off_on[] = { "OFF", "ON" };
 static const char *const cross_states[] = { "OFF", "ON", "TARGET" };
 static const char *const vib_states[] = { "OFF", "HITS", "ALL" };
+static const char *const music_states[] = { "OFF", "PULSE", "PULSE+DRUMS", "OPL", "OPL FUZZ" };
 
 pgx_t pgx[PGX_COUNT] =
 {
     { "alwaysrun", "ALWAYS RUN",     "RUN WITHOUT A RUN KEY",          0, 1, off_on },
-    { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 0, 1, off_on },
-    { "autosave",  "AUTOSAVE",       "SAVE EACH LEVEL, RELOAD ON DEATH", 0, 1, off_on },
+    { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 1, 1, off_on },
+    { "autosave",  "AUTOSAVE",       "SAVE EACH LEVEL, RELOAD ON DEATH", 1, 1, off_on },
     { "secrets",   "SECRET MESSAGE", "SAY WHEN A SECRET IS FOUND",     0, 1, off_on },
     { "crosshair", "CROSSHAIR",      "TARGET: RED WHEN A SHOT WOULD HIT", 0, 2, cross_states },
     { "vibrate",   "VIBRATION",      "ALL: ALSO YOUR GUNS AND PICKUPS", 2, 2, vib_states },
     { "leds",      "D-PAD LIGHTS",   "FLASH RED WHEN YOU ARE HIT",     1, 1, off_on },
+    { "music",     "MUSIC",          "EXPERIMENTAL: THE BUZZER HAS NO BASS", 0, PAGER_MUSIC_MODES - 1, music_states },
 };
 
 static const char *features_file;
@@ -367,6 +378,14 @@ static void Clamp (pgx_t *x, int v)
     x->value = v < 0 ? 0 : v > x->max ? x->max : v;
 }
 
+// The music setting, to the sound module: it is the one that has music.
+static void ApplyMusic (void)
+{
+#ifdef FEATURE_PAGER_SOUND
+    I_PagerSound_SetMusic (pgx_music);
+#endif
+}
+
 static void LoadFeatures (void)
 {
     char line[80], name[32];
@@ -426,6 +445,7 @@ void PGX_Init (void)
     printf ("\n");
 
     ApplyLeds ();
+    ApplyMusic ();
 }
 
 void PGX_Change (pgx_id_t id, int dir)
@@ -442,6 +462,8 @@ void PGX_Change (pgx_id_t id, int dir)
         ApplyLeds ();
     else if (id == PGX_VIBRATE && x->value)
         Rumble (80);                    // this is what it feels like
+    else if (id == PGX_MUSIC)
+        ApplyMusic ();                  // and this is what it sounds like
 
     SaveFeatures ();
 }
