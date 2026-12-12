@@ -89,6 +89,7 @@
  *   -musos <1|2>       opl: run the chip at 2x the output rate (default 1)
  *   -sndlog            keep underrun/usage stats in /tmp/doom-snd.log,
  *                      with how much of the sound the clippers flattened
+ *                      and for how many periods a music synth was run
  *
  * The mixer works in periods of 128 frames whatever the rate, and what it
  * times in periods or samples (the pulse voices' decay, how fast ducked
@@ -97,7 +98,7 @@
  *   -sndtrace <file>   no sound: write what the game asked for, one event
  *                      per line, for tools/sndlab to replay. The songs are
  *                      in it whether or not the setup plays them, and so
- *                      is each change of setup
+ *                      is each change of setup and of the music volume
  *
  * If the PCM device is missing (older firmware) Init fails and DOOM runs
  * silent, exactly as before.
@@ -245,6 +246,8 @@ static unsigned int stat_cpu_ms;    /* CPU time the mixer thread has used */
    were not silent, and how many of them were flattened */
 static unsigned int stat_mus_frames, stat_mus_clipped;
 static unsigned int stat_out_frames, stat_out_limited;
+/* Periods for which a music synth was run: none while there is no music */
+static unsigned int stat_mus_periods;
 
 /* -sndtrace: nothing is played; what the game asks for is written down.
    Sounds then "last" as long as their samples would. */
@@ -263,14 +266,15 @@ static int ClipStats(char *buf, int size)
     unsigned int m = Permille(stat_mus_clipped, stat_mus_frames);
     unsigned int o = Permille(stat_out_limited, stat_out_frames);
 
-    return snprintf(buf, size, "music clipped %u.%u%% | output limited %u.%u%%\n",
-                    m / 10, m % 10, o / 10, o % 10);
+    return snprintf(buf, size, "music clipped %u.%u%% | output limited %u.%u%% | "
+                    "music synth ran for %u periods\n",
+                    m / 10, m % 10, o / 10, o % 10, stat_mus_periods);
 }
 
 /* -sndlog: the same figures in the game's own output, at shutdown */
 static void PrintClipStats(void)
 {
-    char buf[100];
+    char buf[160];
 
     if (!snd_log)
         return;
@@ -758,6 +762,7 @@ static int mus_mode = -1;           /* as last asked for; -1: never, and the
                                        music is what the options say */
 static boolean mus_off;             /* mode 0: no song is started */
 static boolean opl_ready;           /* the OPL player is up (it stays up) */
+static boolean mus_synth_up;        /* the synth that is to play is set up */
 
 #define MUS_SAT 24000               /* ceiling of the music's own clipper */
 
@@ -1142,17 +1147,18 @@ static boolean music_mix(int32_t *acc, int32_t fx_peak)
     boolean active;
     int i;
 
-    if (!music_ready)
-        return false;
-
-    /* Turned all the way down (the Options menu, or -musgain 0), music
-       costs nothing: the synth is not run and the song waits where it is,
-       so the mixer can sleep and release the stream between effects. */
-    if (mus_volume == 0 || mus_gain_pct == 0)
+    /* No song playing: none was started (the music setup "off" starts
+       none), it has ended, or the game has paused it. Or the music is
+       turned all the way down (the Options menu, or -musgain 0). Then
+       music costs nothing: no synth is run and the song waits where it
+       is, so the mixer can sleep and release the stream between effects. */
+    if (!music_ready || !mus_playing || mus_paused
+        || mus_volume == 0 || mus_gain_pct == 0)
     {
         duck_q12 = 4096;
         return false;
     }
+    stat_mus_periods++;
 
     /* The pulse synth with nothing after it goes straight into the mix */
     if (mus_synth == SYNTH_PULSE && mus_drive_pct == 100 && mus_duck_pct >= 100
@@ -1261,14 +1267,16 @@ unsigned int I_PagerSound_Rate(void)
     return out_rate;
 }
 
-void I_PagerSound_Render(int16_t *out)
+boolean I_PagerSound_Render(int16_t *out)
 {
     static int32_t acc[PERIOD_FRAMES];
+    boolean active;
 
     pthread_mutex_lock(&mix_lock);
-    render_mix(acc);
+    active = render_mix(acc);
     pthread_mutex_unlock(&mix_lock);
     mix_finish(acc, out);
+    return active;
 }
 
 static void MixerCpuTime(void)
@@ -1858,12 +1866,17 @@ static boolean MusScore(const mus_song_t *song, unsigned int *start,
     return true;
 }
 
-/* Have the synth that is to play ready. The pulse voices need nothing.
-   The OPL player is set up the first time it is wanted (0.2 s on the
-   Pager, for the chip's tables) and stays. Not under mix_lock: the mixer
-   keeps away from a synth that plays nothing. */
+/* Have the synth that is to play ready: the pulse voices' tables of notes,
+   or the OPL player (0.2 s on the Pager, for the chip's tables), which
+   then stays. Called when a setup is chosen that plays, and otherwise
+   before the first song: with no music neither synth is ever set up. Not
+   under mix_lock: the mixer keeps away from a synth that plays nothing. */
 static void MusSynthUp(void)
 {
+    if (mus_synth_up)
+        return;
+    mus_synth_up = true;
+
     if (mus_synth == SYNTH_OPL && !opl_ready)
     {
         int genmidi = W_CheckNumForName("GENMIDI");
@@ -1899,6 +1912,25 @@ static void MusSynthUp(void)
                 mus_drive_pct = 100;
             pthread_mutex_unlock(&mix_lock);
         }
+    }
+
+    /* What the pulse voices need (also when the OPL player was wanted and
+       could not be had), the first time they are wanted */
+    if (mus_synth == SYNTH_PULSE && mus_tick_fp == 0)
+    {
+        uint32_t tick = (uint32_t) (((uint64_t) out_rate << 16) / MUS_TICKRATE);
+        int n;
+
+        for (n = 0; n < 128; n++)
+            mus_note_inc[n] = (uint32_t) (440.0 * pow(2.0, (n - 69) / 12.0)
+                                          / out_rate * 4294967296.0);
+        /* pow() once here, not for every note of a pitch-bend sweep */
+        for (n = 0; n < 256; n++)
+            mus_bend_mul[n] = pow(2.0, (n - 128) / 768.0);
+
+        pthread_mutex_lock(&mix_lock);
+        mus_tick_fp = tick;
+        pthread_mutex_unlock(&mix_lock);
     }
 
     if (mus_synth == SYNTH_OPL)
@@ -2030,6 +2062,7 @@ static void MusSetMode(void)
             opl_transpose = mus_transpose;
         InitMusicFilter();
         duck_q12 = 4096;
+        mus_synth_up = false;
     }
     pthread_mutex_unlock(&mix_lock);
 
@@ -2069,8 +2102,6 @@ void I_PagerSound_SetMusic(int mode)
 
 static boolean I_Pager_InitMusic(void)
 {
-    int n;
-
     /* Music shares the effects' stream. With -nosfx the game never starts
        the effects module, so the stream is brought up from here, and taken
        down again in I_Pager_ShutdownMusic. */
@@ -2080,23 +2111,14 @@ static boolean I_Pager_InitMusic(void)
     if (!snd_ready)
         return false;
 
-    /* What the pulse voices need, whichever synth plays first */
-    for (n = 0; n < 128; n++)
-        mus_note_inc[n] = (uint32_t) (440.0 * pow(2.0, (n - 69) / 12.0)
-                                      / out_rate * 4294967296.0);
-    /* pow() once here, not for every note of a pitch-bend sweep */
-    for (n = 0; n < 256; n++)
-        mus_bend_mul[n] = pow(2.0, (n - 128) / 768.0);
-    mus_tick_fp = (uint32_t) (((uint64_t) out_rate << 16) / MUS_TICKRATE);
-
     music_ready = true;
 
-    /* A setup that was chosen before this (I_PagerSound_SetMusic), or
-       else the synth the options name */
+    /* A setup that was chosen before this (I_PagerSound_SetMusic). The
+       game chooses one after this, "off" unless it was changed; where
+       none is ever chosen (the tools), the synth the options name is set
+       up when the first song starts. */
     if (mus_mode >= 0)
         MusSetMode();
-    else
-        MusSynthUp();
     return true;
 }
 
@@ -2144,6 +2166,9 @@ static void I_Pager_SetMusicVolume(int volume)
 {
     if (!music_ready)
         return;
+
+    if (trace_fp != NULL)
+        Trace("musvol %d", volume);
 
     pthread_mutex_lock(&mix_lock);
     mus_volume = volume < 0 ? 0 : volume > 127 ? 127 : volume;
@@ -2228,6 +2253,8 @@ static void I_Pager_PlaySong(void *handle, boolean looping)
     mus_paused = false;
     pthread_mutex_unlock(&mix_lock);
 
+    if (!mus_off)
+        MusSynthUp();
     MusPrepare();
 
     pthread_mutex_lock(&mix_lock);

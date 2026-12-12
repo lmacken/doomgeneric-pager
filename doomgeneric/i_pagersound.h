@@ -26,8 +26,10 @@ extern boolean pager_sound_offline;
 
 unsigned int I_PagerSound_Rate(void);
 
-/* Mix and shape the next PAGER_SND_PERIOD frames. */
-void I_PagerSound_Render(int16_t *out);
+/* Mix and shape the next PAGER_SND_PERIOD frames. True if anything was
+   audible in them: false is when the mixer thread, on the device, lets the
+   stream close and sleeps. */
+boolean I_PagerSound_Render(int16_t *out);
 
 /* The music setups: 0 is no music, 1 to PAGER_MUSIC_MODES - 1 are the
    ones in i_pagersound.c (mus_setups). The song that is on starts again
