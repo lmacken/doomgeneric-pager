@@ -27,14 +27,17 @@
 //                      from p_inter.c and p_pspr.c.
 //   -leds <0|1>        the D-pad lights flash red when hurt, and are dark
 //                      otherwise (default 1). Here.
-//   -music <0-4>       music on the buzzer, which has no bass: an
+//   -music <0-7>       music on the buzzer, which has no bass: an
 //                      experiment, and off unless asked for (default 0).
 //                      1: two square-wave voices; 2: three of them,
-//                      and noise for drums; 3: the Sound Blaster's OPL
-//                      chip in software; 4: the same with its bass left
-//                      in, which comes out as fuzz. In i_pagersound.c,
-//                      where the four setups are (I_PagerSound_SetMusic):
-//                      the song that is on starts again in the new one.
+//                      and noise for drums; 3 to 5: two voices and a
+//                      drum kit on a voice of its own (soft noise;
+//                      blips; kick and snare only); 6: the Sound
+//                      Blaster's OPL chip in software; 7: the same with
+//                      its bass left in, which comes out as fuzz. In
+//                      i_pagersound.c, where the setups are
+//                      (I_PagerSound_SetMusic): the song that is on
+//                      starts again in the new one.
 //   -fxlog <file>      note every switch of the motor and the lights there
 //
 //   -features <file>   remember what is changed in the menu in this file.
@@ -74,7 +77,8 @@
 static const char *const off_on[] = { "OFF", "ON" };
 static const char *const cross_states[] = { "OFF", "ON", "TARGET" };
 static const char *const vib_states[] = { "OFF", "HITS", "ALL" };
-static const char *const music_states[] = { "OFF", "PULSE", "PULSE+DRUMS", "OPL", "OPL FUZZ" };
+static const char *const music_states[] = { "OFF", "PULSE", "PULSE+DRUMS", "SOFT DRUMS", "BLIP DRUMS",
+                                            "KICK+SNARE", "OPL", "OPL FUZZ" };
 
 pgx_t pgx[PGX_COUNT] =
 {

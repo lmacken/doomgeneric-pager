@@ -38,7 +38,7 @@ boolean I_PagerSound_Render(int16_t *out);
 
    Where this is never called, as in the tools, music plays as the options
    say (-mussynth and the others). */
-#define PAGER_MUSIC_MODES 5
+#define PAGER_MUSIC_MODES 8
 
 void I_PagerSound_SetMusic(int mode);
 

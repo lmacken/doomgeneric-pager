@@ -31,15 +31,16 @@
  *     arrangement of every effect for a beeper: one square-wave tone per
  *     1/140 s. They can replace the digital effects or play on top of them.
  *   - Music, one of:
- *       pulse  DOOM's MUS scores on a few band-limited pulse-wave voices,
- *              shifted up into the buzzer's range. MUS lumps only.
+ *       pulse  the score on a few band-limited pulse-wave voices, shifted
+ *              up into the buzzer's range, with or without drums. DOOM's
+ *              MUS lumps, and the MIDI files that PWADs bring.
  *       opl    the Sound Blaster rendition: Chocolate Doom's DMX-compatible
  *              player (i_oplmusic.c, the WAD's GENMIDI patches) on a software
  *              OPL2 (DBOPL). MUS and MIDI lumps.
  *     Music can be ducked under effects (-musduck).
  *     The game does not leave the choice to these options: the player
  *     picks, on the "Pager extras" page, no music (which is what a first
- *     start begins with) or one of four setups of the two synths, and the
+ *     start begins with) or one of seven setups of the two synths, and the
  *     song that is on starts again in it (I_PagerSound_SetMusic, -music in
  *     pager_extras.c). The options below still count there: one that is
  *     given stays as given in every setup.
@@ -85,7 +86,10 @@
  *                      off)
  *   -musvoices <n>     pulse: polyphony, 1-8 (default 2; fewer = cleaner)
  *   -musduty <pct>     pulse: pulse width, 5-50 (default 50 = square)
- *   -musdrums <0|1>    pulse: noise-burst percussion (default 0)
+ *   -musdrums <0-4>    pulse: drums (default 0, none). 1: bursts of noise
+ *                      that take one of the voices. 2 to 4 have a voice
+ *                      of their own: soft noise; a kick and toms of
+ *                      falling tones; kick and snare only
  *   -musos <1|2>       opl: run the chip at 2x the output rate (default 1)
  *   -sndlog            keep underrun/usage stats in /tmp/doom-snd.log,
  *                      with how much of the sound the clippers flattened
@@ -741,17 +745,23 @@ static int mus_duck_pct = 100;
 static int mus_os = 1;
 
 /* The setups of the "Pager extras" page (I_PagerSound_SetMusic, modes 1
-   to 4; 0 is no music): the four that were compared by ear on the buzzer,
-   each as it was played in the game then, with the music stepping back to
-   a quarter while effects sound. An option given on the command line
-   stays as given, in any of them. */
+   to 7; 0 is no music), with the music stepping back to a quarter while
+   effects sound. Modes 1, 2, 6 and 7 are the four that were first compared
+   by ear on the buzzer, as they were played then; 3 to 5 are the two pulse
+   voices with a drum kit (-musdrums 2 to 4) on a voice of its own, to be
+   compared. An option given on the command line stays as given, in any of
+   them. */
 typedef struct {
     int synth, transpose, drive_pct, hpf_hz, nvoices, drums, duck_pct;
 } mus_setup_t;
 
 static const mus_setup_t mus_setups[PAGER_MUSIC_MODES - 1] = {
     { SYNTH_PULSE, 24, 100,    0, 2, 0, 25 },   /* two square-wave voices */
-    { SYNTH_PULSE, 24, 100,    0, 3, 1, 25 },   /* three, and noise for drums */
+    { SYNTH_PULSE, 24, 100,    0, 3, 1, 25 },   /* three, and bursts of noise
+                                                   for drums, which take one */
+    { SYNTH_PULSE, 24, 100,    0, 2, 2, 25 },   /* two, and soft drums */
+    { SYNTH_PULSE, 24, 100,    0, 2, 3, 25 },   /* two, and drums of blips */
+    { SYNTH_PULSE, 24, 100,    0, 2, 4, 25 },   /* two, kick and snare only */
     { SYNTH_OPL,    0, 600, 1000, 0, 0, 25 },   /* OPL, its bass filtered out
                                                    ahead of the clipper */
     { SYNTH_OPL,    0, 300,    0, 0, 0, 25 },   /* OPL, the bass left to the
@@ -769,16 +779,36 @@ static boolean mus_synth_up;        /* the synth that is to play is set up */
 /* ---- music: MUS sequencer + pulse-wave synth ----------------------------- */
 
 #define MUS_VOICES   8              /* upper bound; -musvoices picks */
+#define MUS_SLOTS    (MUS_VOICES + 1)   /* and one for the drum kits 2 to 4 */
+#define MUS_DRUM_SLOT MUS_VOICES
 #define MUS_TICKRATE 140            /* MUS delays are in 1/140 s */
 #define MUS_PEAK     28000          /* one full-velocity voice, in mix units:
                                        ~10000 at the default music volume */
 #define MUS_PERC     15             /* percussion channel */
+
+/* A MIDI file for the pulse voices: a reader for each of its tracks, which
+   read the file where it lies, in the song's copy of the lump. */
+typedef struct {
+    const uint8_t *start, *end;     /* its events */
+    const uint8_t *ptr;
+    uint32_t wait;                  /* ticks until its next event */
+    uint8_t status;                 /* running status */
+    boolean done;
+} midi_track_t;
+
+typedef struct {
+    int ntracks;
+    uint32_t division;              /* ticks to the quarter note */
+    midi_track_t tracks[];
+} midi_score_t;
 
 /* A song as the game registered it: a copy of its lump, MUS or MIDI. */
 typedef struct {
     int len;
     void *opl;                      /* the OPL player's reading of it, while
                                        it plays there */
+    midi_score_t *midi;             /* the tracks of a MIDI file, for the
+                                       pulse voices; NULL for a MUS score */
     uint8_t data[];
 } mus_song_t;
 
@@ -788,10 +818,17 @@ typedef struct {
     uint32_t phase, inc;            /* 32-bit phase accumulator */
     int32_t env;                    /* Q16 envelope */
     uint32_t age;
+    /* a drum: what is left of it in samples; noise, a new value every
+       noise_hold samples */
     int noise_left, noise_hold, noise_cnt, noise_cur;
+    /* a drum of the kits 2 to 4 (drum_total is 0 otherwise): its length,
+       its level in percent, what it is, and for a tone (noise_hold 0) how
+       its pitch falls */
+    int drum_total, drum_level, drum_kind;
+    int32_t inc_step;
 } mus_voice_t;
 
-static mus_voice_t mus_voices[MUS_VOICES];
+static mus_voice_t mus_voices[MUS_SLOTS];
 static mus_song_t *mus_song;        /* the song that is on: the last one the
                                        game started and has not stopped,
                                        whether or not anything plays it */
@@ -803,7 +840,9 @@ static int mus_transpose = 24;
 static boolean mus_transpose_set, mus_drive_set;
 static int mus_nvoices = 2;         /* ear-tested: 2 beats 4 on the buzzer */
 static int mus_duty_pct = 50;
-static int mus_drums = 0;           /* ear-tested: cleaner without */
+static int mus_drums = 0;           /* 0 none (ear-tested: cleaner without),
+                                       1 bursts of noise that take a voice,
+                                       2 to 4 the kits of mus_kits */
 static uint32_t mus_duty;           /* pulse width as a phase */
 
 /* After transposing, fold notes into the range the buzzer handles:
@@ -815,7 +854,8 @@ static uint32_t mus_tick_fp;        /* 16.16 output frames per MUS tick */
 static uint32_t mus_age;
 static uint32_t mus_lfsr = 0xACE1u;
 static uint8_t mus_chan_vol[16], mus_chan_vel[16];
-static int8_t mus_chan_bend[16];    /* -128..127, 64 per semitone */
+static int16_t mus_chan_bend[16];   /* 64 per semitone; -128..127 from a MUS
+                                       score, a MIDI file can ask for more */
 static uint32_t mus_note_inc[128];
 static double mus_bend_mul[256];    /* frequency ratio for each bend, from -128 */
 
@@ -824,6 +864,15 @@ static uint32_t MusVoiceInc(const mus_voice_t *v)
     int note = v->note + mus_transpose;
     int bend = mus_chan_bend[v->chan];
     uint32_t inc;
+
+    /* Further than the table goes (a MIDI file that set a bend range of
+       its own): the whole semitones go into the note */
+    if (bend < -128 || bend > 127)
+    {
+        int semis = bend >= 0 ? bend / 64 : -((63 - bend) / 64);
+        note += semis;
+        bend -= semis * 64;
+    }
 
     while (note < MUS_NOTE_LO) note += 12;
     while (note > MUS_NOTE_HI) note -= 12;
@@ -842,11 +891,131 @@ static void MusNoteOff(int ch, int note)
 {
     int i;
 
-    for (i = 0; i < MUS_VOICES; i++)
+    for (i = 0; i < MUS_SLOTS; i++)
     {
         mus_voice_t *v = &mus_voices[i];
         if (v->on && v->chan == ch && v->note == note && v->noise_left == 0)
             v->releasing = true;
+    }
+}
+
+/* All of a channel's notes off (MUS system events 10 and 11, MIDI
+   controllers 120 and 123). */
+static void MusChannelOff(int ch)
+{
+    int i;
+
+    for (i = 0; i < MUS_SLOTS; i++)
+        if (mus_voices[i].chan == ch)
+            mus_voices[i].releasing = true;
+}
+
+/* The pitch wheel of a channel, 64 to the semitone. */
+static void MusBend(int ch, int bend)
+{
+    int i;
+
+    mus_chan_bend[ch] = (int16_t) bend;
+    for (i = 0; i < MUS_SLOTS; i++)
+        if (mus_voices[i].on && mus_voices[i].chan == ch
+         && mus_voices[i].noise_left == 0)
+            mus_voices[i].inc = MusVoiceInc(&mus_voices[i]);
+}
+
+/* ---- music: drum kits ------------------------------------------------------ */
+
+/* The kits 2 to 4 (-musdrums) play on a voice of their own, so that the
+   drums take nothing from the melody and the melody nothing from them. One
+   drum at a time: a new one cuts the last one off, unless that is a
+   heavier one still sounding (a tick does not cut a kick short). Each
+   fades over its length. Kit 1, the first there was, is in MusNoteOn. */
+
+enum { DRUM_NONE, DRUM_TICK, DRUM_CYMBAL, DRUM_TOM, DRUM_SNARE, DRUM_KICK, DRUM_KINDS };
+
+/* General MIDI's percussion, sorted into what a buzzer can tell apart */
+static int DrumKind(int note)
+{
+    switch (note)
+    {
+        case 35: case 36:
+            return DRUM_KICK;
+        case 37: case 38: case 39: case 40:     /* side stick, snares, clap */
+            return DRUM_SNARE;
+        case 41: case 43: case 45: case 47: case 48: case 50:
+            return DRUM_TOM;
+        case 46: case 49: case 51: case 52: case 53: case 55: case 57: case 59:
+            return DRUM_CYMBAL;                 /* open hi-hat, crashes, rides */
+        default:
+            return DRUM_TICK;                   /* closed hi-hat and the rest */
+    }
+}
+
+typedef struct {
+    uint8_t ms;                     /* how long; 0: not in this kit */
+    uint8_t hold;                   /* noise: samples per value (more is
+                                       duller); 0: a tone instead */
+    uint8_t level;                  /* percent of a note's level */
+    uint16_t hz0, hz1;              /* a tone: where it starts and ends */
+} mus_drum_t;
+
+static const mus_drum_t mus_kits[3][DRUM_KINDS] = {
+    {   /* 2, soft: noise that fades, its hi-hats short and quiet */
+        [DRUM_TICK] = { 12, 1, 30 }, [DRUM_CYMBAL] = { 45, 1, 30 }, [DRUM_TOM] = { 50, 4, 80 },
+        [DRUM_SNARE] = { 60, 2, 85 }, [DRUM_KICK] = { 40, 6, 100 },
+    },
+    {   /* 3, blips: kick and toms are tones that fall, the rest noise */
+        [DRUM_TICK] = { 8, 1, 25 }, [DRUM_CYMBAL] = { 30, 1, 25 }, [DRUM_TOM] = { 60, 0, 65, 1000, 550 },
+        [DRUM_SNARE] = { 45, 2, 85 }, [DRUM_KICK] = { 45, 0, 100, 1400, 350 },
+    },
+    {   /* 4, kick and snare: kit 2 without its hi-hats and cymbals */
+        [DRUM_TOM] = { 50, 4, 80 }, [DRUM_SNARE] = { 60, 2, 85 }, [DRUM_KICK] = { 40, 6, 100 },
+    },
+};
+
+static void MusDrum(int note, int vel)
+{
+    mus_voice_t *v = &mus_voices[MUS_DRUM_SLOT];
+    int kind = DrumKind(note);
+    const mus_drum_t *d = &mus_kits[mus_drums - 2][kind];
+
+    if (d->ms == 0)
+        return;
+    if (v->on && v->noise_left > 0 && v->drum_kind > kind)
+        return;
+
+    memset(v, 0, sizeof(*v));
+    v->on = true;
+    v->chan = MUS_PERC;
+    v->note = note;
+    v->vel = vel;
+    v->env = 65536;
+    v->drum_kind = kind;
+    v->drum_level = d->level;
+    v->noise_hold = d->hold;
+    v->noise_left = v->drum_total = (int) (out_rate * d->ms / 1000);
+    if (v->drum_total == 0)
+    {
+        v->on = false;
+        return;
+    }
+
+    if (d->hold == 0)
+    {
+        uint32_t hz0 = d->hz0, hz1 = d->hz1;
+        uint32_t inc0, inc1;
+
+        /* the toms of a kit, from the floor tom up */
+        if (kind == DRUM_TOM)
+        {
+            int step = note <= 41 ? 0 : note <= 43 ? 1 : note <= 45 ? 2
+                     : note <= 47 ? 3 : note <= 48 ? 4 : 5;
+            hz0 += hz0 * step / 5;
+            hz1 += hz1 * step / 5;
+        }
+        inc0 = (uint32_t) (((uint64_t) hz0 << 32) / out_rate);
+        inc1 = (uint32_t) (((uint64_t) hz1 << 32) / out_rate);
+        v->inc = inc0;
+        v->inc_step = (int32_t) (((int64_t) inc1 - (int64_t) inc0) / v->drum_total);
     }
 }
 
@@ -861,8 +1030,16 @@ static void MusNoteOn(int ch, int note, int vel)
         return;
     }
 
-    if (ch == MUS_PERC && !mus_drums)
-        return;
+    if (ch == MUS_PERC)
+    {
+        if (!mus_drums)
+            return;
+        if (mus_drums > 1)
+        {
+            MusDrum(note, vel);
+            return;
+        }
+    }
 
     /* A free voice, else the oldest one (prefer one already releasing) */
     for (i = 0; i < mus_nvoices; i++)
@@ -932,24 +1109,12 @@ static void MusRunEvents(void)
                 MusNoteOn(ch, b & 127, mus_chan_vel[ch]);
                 break;
             case 2:                             /* pitch wheel */
-            {
-                int i;
-                mus_chan_bend[ch] = (int8_t) ((int) *p++ - 128);
-                for (i = 0; i < MUS_VOICES; i++)
-                    if (mus_voices[i].on && mus_voices[i].chan == ch
-                     && mus_voices[i].noise_left == 0)
-                        mus_voices[i].inc = MusVoiceInc(&mus_voices[i]);
+                MusBend(ch, (int) *p++ - 128);
                 break;
-            }
             case 3:                             /* system event */
                 b = *p++;
                 if (b == 10 || b == 11)         /* all sounds / notes off */
-                {
-                    int i;
-                    for (i = 0; i < MUS_VOICES; i++)
-                        if (mus_voices[i].chan == ch)
-                            mus_voices[i].releasing = true;
-                }
+                    MusChannelOff(ch);
                 break;
             case 4:                             /* controller */
                 b = *p++;
@@ -998,11 +1163,382 @@ score_end:
     }
 }
 
+/* ---- music: MIDI files on the pulse voices -------------------------------- */
+
+/* PWADs bring their music as standard MIDI files (SIGIL does). The track
+   that is due next plays its event; the notes go to the same voices as
+   those of a MUS score. Everything is checked against the end of its
+   track: a file can say anything, and what cannot be read ends the track.
+
+   Time is in ticks, so many to the quarter note (the file's division), and
+   the tempo, in microseconds to the quarter note, can change on the way.
+   MIDI has its drums on channel 9; here that is MUS_PERC, and the two
+   change places. */
+
+#define MIDI_MAX_TRACKS 64
+#define MIDI_TEMPO      500000      /* until the file says otherwise */
+
+static midi_score_t *midi_score;    /* the MIDI file that plays; NULL while
+                                       it is a MUS score */
+static uint64_t midi_tick_fp;       /* 16.16 output frames per tick */
+static uint64_t midi_played_fp;     /* 16.16 frames since the file's start */
+static uint8_t midi_vol[16], midi_expr[16];     /* controllers 7 and 11 */
+static uint8_t midi_rpn_hi[16], midi_rpn_lo[16];
+static uint8_t midi_bend_range[16]; /* semitones either way */
+
+static uint32_t Be32(const uint8_t *p)
+{
+    return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3];
+}
+
+/* The tracks of a MIDI file, or NULL for anything else, and for a file
+   that counts its time in frames of film. A file cut short plays as far
+   as it goes. */
+static midi_score_t *MidiScan(const uint8_t *data, int len)
+{
+    midi_score_t *score = NULL;
+    uint32_t hdr, format, division;
+    int pass, pos, n = 0;
+
+    if (len < 14 || memcmp(data, "MThd", 4) != 0)
+        return NULL;
+
+    hdr = Be32(data + 4);
+    format = (uint32_t) data[8] << 8 | data[9];
+    division = (uint32_t) data[12] << 8 | data[13];
+    if (hdr < 6 || hdr > (uint32_t) len - 8 || format > 2
+     || division == 0 || (division & 0x8000) != 0)
+        return NULL;
+
+    /* count the tracks, then note where they are */
+    for (pass = 0; pass < 2; pass++)
+    {
+        n = 0;
+        for (pos = 8 + (int) hdr; len - pos >= 8 && n < MIDI_MAX_TRACKS; )
+        {
+            uint32_t size = Be32(data + pos + 4);
+
+            if (size > (uint32_t) (len - pos - 8))
+                size = (uint32_t) (len - pos - 8);
+            if (memcmp(data + pos, "MTrk", 4) == 0)
+            {
+                if (score != NULL)
+                {
+                    score->tracks[n].start = data + pos + 8;
+                    score->tracks[n].end = data + pos + 8 + size;
+                }
+                n++;
+                if (format == 2)                /* songs of their own: the first */
+                    break;
+            }
+            pos += 8 + (int) size;
+        }
+
+        if (n == 0)
+            return NULL;
+        if (score == NULL)
+        {
+            score = calloc(1, sizeof(*score) + n * sizeof(score->tracks[0]));
+            if (score == NULL)
+                return NULL;
+        }
+    }
+
+    score->ntracks = n;
+    score->division = division;
+    return score;
+}
+
+static void MidiSetTempo(uint32_t us)
+{
+    midi_tick_fp = (uint64_t) us * out_rate * 65536
+                 / ((uint64_t) midi_score->division * 1000000);
+    /* a tick of seconds is no music, and waits must not overflow */
+    if (midi_tick_fp > 0xFFFFFFFFu)
+        midi_tick_fp = 0xFFFFFFFFu;
+}
+
+/* A number of variable length: seven bits to the byte, four bytes at most. */
+static uint32_t MidiNumber(midi_track_t *t)
+{
+    uint32_t v = 0;
+    int i;
+
+    for (i = 0; i < 4 && t->ptr < t->end; i++)
+    {
+        uint8_t b = *t->ptr++;
+
+        v = v << 7 | (b & 127);
+        if ((b & 0x80) == 0)
+            return v;
+    }
+    t->done = true;
+    return 0;
+}
+
+/* How long until the track's next event, if it has one. */
+static void MidiNextWait(midi_track_t *t)
+{
+    if (t->ptr >= t->end)
+        t->done = true;
+    else
+        t->wait = MidiNumber(t);
+}
+
+static void MidiRewind(void)
+{
+    int i;
+
+    for (i = 0; i < midi_score->ntracks; i++)
+    {
+        midi_track_t *t = &midi_score->tracks[i];
+
+        t->ptr = t->start;
+        t->status = 0;
+        t->wait = 0;
+        t->done = false;
+        MidiNextWait(t);
+    }
+    MidiSetTempo(MIDI_TEMPO);
+    midi_played_fp = 0;
+}
+
+static void MidiController(int ch, int ctl, int value)
+{
+    switch (ctl)
+    {
+        case 7:                                 /* volume */
+        case 11:                                /* expression: volume again */
+            if (ctl == 7)
+                midi_vol[ch] = (uint8_t) value;
+            else
+                midi_expr[ch] = (uint8_t) value;
+            mus_chan_vol[ch] = (uint8_t) (midi_vol[ch] * midi_expr[ch] / 127);
+            break;
+        case 101:                               /* which parameter data entry */
+            midi_rpn_hi[ch] = (uint8_t) value;  /* (6) sets: 0, 0 is how far */
+            break;                              /* the pitch wheel bends */
+        case 100:
+            midi_rpn_lo[ch] = (uint8_t) value;
+            break;
+        case 98:                                /* a parameter of the maker's */
+        case 99:                                /* own: data entry is not ours */
+            midi_rpn_hi[ch] = midi_rpn_lo[ch] = 127;
+            break;
+        case 6:
+            if (midi_rpn_hi[ch] == 0 && midi_rpn_lo[ch] == 0)
+                midi_bend_range[ch] = (uint8_t) (value > 24 ? 24 : value);
+            break;
+        case 120:                               /* all sound off */
+        case 123:                               /* all notes off */
+            MusChannelOff(ch);
+            break;
+        case 121:                               /* reset the controllers */
+            midi_expr[ch] = 127;
+            midi_rpn_hi[ch] = midi_rpn_lo[ch] = 127;
+            mus_chan_vol[ch] = midi_vol[ch];
+            MusBend(ch, 0);
+            break;
+        default:
+            break;
+    }
+}
+
+/* Play the event a track is at, and see how long until its next. */
+static void MidiEvent(midi_track_t *t)
+{
+    int status, ch, a, b, n;
+
+    if (t->ptr >= t->end)
+    {
+        t->done = true;
+        return;
+    }
+
+    /* A status byte, or the last one again (of the channel events: the
+       others do not count for that) */
+    status = *t->ptr;
+    if (status & 0x80)
+    {
+        t->ptr++;
+        if (status < 0xF0)
+            t->status = (uint8_t) status;
+    }
+    else
+    {
+        status = t->status;
+    }
+
+    if (status == 0xFF || status == 0xF0 || status == 0xF7)
+    {
+        /* Meta event (a type first) or system exclusive: a length and
+           that many bytes */
+        int type = -1;
+        uint32_t size;
+
+        if (status == 0xFF)
+        {
+            if (t->ptr >= t->end)
+            {
+                t->done = true;
+                return;
+            }
+            type = *t->ptr++;
+        }
+        size = MidiNumber(t);
+        if (t->done || size > (uint32_t) (t->end - t->ptr) || type == 0x2F)
+        {
+            t->done = true;                     /* 0x2F: the end of the track */
+            return;
+        }
+        if (type == 0x51 && size >= 3)          /* tempo */
+        {
+            uint32_t us = (uint32_t) t->ptr[0] << 16 | (uint32_t) t->ptr[1] << 8 | t->ptr[2];
+
+            if (us != 0)
+                MidiSetTempo(us);
+        }
+        t->ptr += size;
+    }
+    else if (status < 0x80 || status >= 0xF0)
+    {
+        t->done = true;                         /* nothing a file should hold */
+        return;
+    }
+    else
+    {
+        n = (status & 0xE0) == 0xC0 ? 1 : 2;    /* program, channel pressure: 1 */
+        if (t->end - t->ptr < n)
+        {
+            t->done = true;
+            return;
+        }
+        a = t->ptr[0] & 127;
+        b = n == 2 ? t->ptr[1] & 127 : 0;
+        t->ptr += n;
+
+        ch = status & 15;
+        ch = ch == 9 ? MUS_PERC : ch == MUS_PERC ? 9 : ch;
+
+        switch (status & 0xF0)
+        {
+            case 0x80:
+                MusNoteOff(ch, a);
+                break;
+            case 0x90:
+                MusNoteOn(ch, a, b);            /* at velocity 0, a release */
+                break;
+            case 0xB0:
+                MidiController(ch, a, b);
+                break;
+            case 0xE0:                          /* 14 bits, 8192 is the middle */
+                MusBend(ch, ((b << 7 | a) - 8192) * midi_bend_range[ch] / 128);
+                break;
+            default:                            /* aftertouch, program, pressure */
+                break;
+        }
+    }
+
+    MidiNextWait(t);
+}
+
+/* Play what is due, and let the time to the next event pass. */
+static void MidiRunEvents(void)
+{
+    for (;;)
+    {
+        uint32_t wait = 0xFFFFFFFFu;
+        boolean any = false;
+        int i;
+
+        for (i = 0; i < midi_score->ntracks; i++)
+        {
+            midi_track_t *t = &midi_score->tracks[i];
+
+            while (!t->done && t->wait == 0)
+                MidiEvent(t);
+            if (!t->done)
+            {
+                any = true;
+                if (t->wait < wait)
+                    wait = t->wait;
+            }
+        }
+
+        if (any)
+        {
+            uint64_t delay = (uint64_t) wait * midi_tick_fp;
+
+            for (i = 0; i < midi_score->ntracks; i++)
+                if (!midi_score->tracks[i].done)
+                    midi_score->tracks[i].wait -= wait;
+            mus_delay_fp += delay;
+            if (midi_played_fp < (uint64_t) 1 << 60)
+                midi_played_fp += delay;
+            return;
+        }
+
+        /* Every track is at its end. Again from the start, unless the
+           file lasts no time to speak of: looping that would keep the
+           mixer here for good */
+        if (mus_looping && midi_played_fp >= ((uint64_t) out_rate << 16) / 10)
+        {
+            MidiRewind();
+            continue;
+        }
+        mus_playing = false;
+        return;
+    }
+}
+
+/* A drum of the kits 2 to 4: noise or a falling tone, fading to nothing
+   over its length. */
+static void MusRenderDrum(mus_voice_t *v, int32_t *acc, int n, int32_t a)
+{
+    int i;
+
+    a = a * v->drum_level / 100;
+
+    if (v->noise_hold > 0)
+    {
+        for (i = 0; i < n && v->noise_left > 0; i++, v->noise_left--)
+        {
+            int32_t amp = a * v->noise_left / v->drum_total;
+
+            if (v->noise_cnt-- <= 0)
+            {
+                mus_lfsr = (mus_lfsr >> 1) ^ (-(mus_lfsr & 1u) & 0xB400u);
+                v->noise_cur = (mus_lfsr & 1) ? 1 : -1;
+                v->noise_cnt = v->noise_hold - 1;
+            }
+            acc[i] += v->noise_cur * amp;
+        }
+    }
+    else
+    {
+        uint32_t phase = v->phase, inc = v->inc;
+
+        for (i = 0; i < n && v->noise_left > 0; i++, v->noise_left--)
+        {
+            int32_t amp = a * v->noise_left / v->drum_total;
+            int32_t o = phase < 0x80000000u ? amp : -amp;
+
+            o += PulseBlep(phase, inc, amp);
+            o -= PulseBlep(phase - 0x80000000u, inc, amp);
+            acc[i] += o;
+            phase += inc;
+            inc += (uint32_t) v->inc_step;
+        }
+        v->phase = phase;
+        v->inc = inc;
+    }
+}
+
 static void MusRenderVoices(int32_t *acc, int n)
 {
     int vi, i;
 
-    for (vi = 0; vi < MUS_VOICES; vi++)
+    for (vi = 0; vi < MUS_SLOTS; vi++)
     {
         mus_voice_t *v = &mus_voices[vi];
         int32_t a;
@@ -1014,8 +1550,15 @@ static void MusRenderVoices(int32_t *acc, int n)
         a = a * mus_volume / 127 * mus_gain_pct / 100;
         a = (int32_t) (((int64_t) a * v->env) >> 16);
 
-        if (v->noise_left > 0)
+        if (v->noise_left > 0 && v->drum_total > 0)
         {
+            MusRenderDrum(v, acc, n, a);
+            if (v->noise_left == 0)
+                v->on = false;
+        }
+        else if (v->noise_left > 0)
+        {
+            /* kit 1: a burst of noise at the level of a note */
             for (i = 0; i < n && v->noise_left > 0; i++, v->noise_left--)
             {
                 if (v->noise_cnt-- <= 0)
@@ -1062,7 +1605,12 @@ static boolean pulse_render(int32_t *buf)
         int n;
 
         while (mus_playing && mus_delay_fp < 0x10000)
-            MusRunEvents();
+        {
+            if (midi_score != NULL)
+                MidiRunEvents();
+            else
+                MusRunEvents();
+        }
         if (!mus_playing)
             break;
 
@@ -1076,7 +1624,7 @@ static boolean pulse_render(int32_t *buf)
 
     /* Envelopes, once per period: decay to a sustain level like a plucked
        or struck note, quick fade on release. */
-    for (i = 0; i < MUS_VOICES; i++)
+    for (i = 0; i < MUS_SLOTS; i++)
     {
         mus_voice_t *v = &mus_voices[i];
         if (!v->on || v->noise_left > 0)
@@ -1580,7 +2128,7 @@ static boolean I_Pager_InitSound(boolean _use_sfx_prefix)
     mus_hpf_hz = ArgInt("-mushpf", mus_hpf_hz, 0, 4000);
     mus_nvoices = ArgInt("-musvoices", mus_nvoices, 1, MUS_VOICES);
     mus_duty_pct = ArgInt("-musduty", mus_duty_pct, 5, 50);
-    mus_drums = ArgInt("-musdrums", mus_drums, 0, 1);
+    mus_drums = ArgInt("-musdrums", mus_drums, 0, 4);
     mus_duty = (uint32_t) (4294967296.0 * mus_duty_pct / 100.0);
     mus_os = ArgInt("-musos", mus_os, 1, 2);
 
@@ -1849,8 +2397,8 @@ static boolean Given(char *option)
     return M_CheckParmWithArgs(option, 1) > 0;
 }
 
-/* The MUS score in a song, for the pulse synth. False for anything else:
-   a MIDI lump (PWADs), which only the OPL player's sequencer reads. */
+/* The MUS score in a song, for the pulse synth. False for anything else
+   (a MIDI file has its tracks in song->midi). */
 static boolean MusScore(const mus_song_t *song, unsigned int *start,
                         unsigned int *len)
 {
@@ -1970,7 +2518,7 @@ static void MusPrepare(void)
 static void MusStart(void)
 {
     mus_song_t *song = mus_song;
-    unsigned int score_len, score_start;
+    unsigned int score_len = 0, score_start = 0;
     int i;
 
     mus_playing = false;
@@ -1991,19 +2539,32 @@ static void MusStart(void)
         return;
     }
 
-    if (mus_tick_fp == 0 || !MusScore(song, &score_start, &score_len))
+    if (mus_tick_fp == 0)
+        return;
+    if (song->midi == NULL && !MusScore(song, &score_start, &score_len))
         return;
 
     MusAllOff();
-    mus_start = mus_ptr = song->data + score_start;
-    mus_end = mus_start + score_len;
     mus_progress = false;
     mus_delay_fp = 0;
     for (i = 0; i < 16; i++)
     {
-        mus_chan_vol[i] = 100;
-        mus_chan_vel[i] = 127;
+        mus_chan_vol[i] = midi_vol[i] = 100;
+        mus_chan_vel[i] = midi_expr[i] = 127;
         mus_chan_bend[i] = 0;
+        midi_rpn_hi[i] = midi_rpn_lo[i] = 127;
+        midi_bend_range[i] = 2;
+    }
+
+    midi_score = song->midi;
+    if (midi_score != NULL)
+    {
+        MidiRewind();
+    }
+    else
+    {
+        mus_start = mus_ptr = song->data + score_start;
+        mus_end = mus_start + score_len;
     }
     mus_playing = true;
 }
@@ -2024,6 +2585,7 @@ static void MusHalt(void)
         song->opl = NULL;
     }
     mus_playing = false;
+    midi_score = NULL;
     MusAllOff();
 }
 
@@ -2216,6 +2778,7 @@ static void *I_Pager_RegisterSong(void *data, int len)
     song->len = len;
     song->opl = NULL;
     memcpy(song->data, data, len);
+    song->midi = MidiScan(song->data, len);
     return song;
 }
 
@@ -2226,6 +2789,7 @@ static void I_Pager_UnRegisterSong(void *handle)
 
     if (mus_song == handle)
         I_Pager_StopSong();
+    free(((mus_song_t *) handle)->midi);
     free(handle);
 }
 
@@ -2238,7 +2802,8 @@ static void I_Pager_PlaySong(void *handle, boolean looping)
         return;
 
     /* what the game asked for, whatever plays it or does not */
-    if (trace_fp != NULL && MusScore(song, &score_start, &score_len))
+    if (trace_fp != NULL
+     && (song->midi != NULL || MusScore(song, &score_start, &score_len)))
     {
         Trace("music %d %d", song->len, looping);
         trace_music = true;
