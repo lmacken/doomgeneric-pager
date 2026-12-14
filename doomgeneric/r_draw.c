@@ -613,6 +613,30 @@ void R_InitTranslationTables (void)
 
 
 
+// The index into a 64x64 flat from a span's packed position (see
+// R_DrawSpan): x from the top six bits into the low six, y from bits 10 to
+// 15 into the six above. Written as a bit-field insertion where the
+// processor has an instruction for one (MIPS32 release 2: ins), which makes
+// it three instructions a pixel where two shifts, a mask and an or are
+// four.
+#if defined(__mips_isa_rev) && __mips_isa_rev >= 2 && defined(__MIPSEL__)
+static inline unsigned SpanSpot(unsigned position)
+{
+    union
+    {
+        unsigned v;
+        struct { unsigned x : 6, y : 6; } f;
+    } s;
+
+    s.v = position >> 26;
+    s.f.y = position >> 10;
+
+    return s.v;
+}
+#else
+#define SpanSpot(position) (((position) >> 26) | (((position) >> 4) & 0x0fc0))
+#endif
+
 //
 // R_DrawSpan 
 // With DOOM style restrictions on view orientation,
@@ -653,7 +677,6 @@ HOT_FUNC void R_DrawSpan (void)
     byte *dest;
     int count;
     int spot;
-    unsigned int xtemp, ytemp;
 
 #ifdef RANGECHECK
     if (ds_x2 < ds_x1
@@ -689,9 +712,7 @@ HOT_FUNC void R_DrawSpan (void)
     do
     {
 	// Calculate current texture index in u,v.
-        ytemp = (position >> 4) & 0x0fc0;
-        xtemp = (position >> 26);
-        spot = xtemp | ytemp;
+        spot = SpanSpot(position);
 
 	// Lookup pixel from flat texture tile,
 	//  re-index using light/colormap.

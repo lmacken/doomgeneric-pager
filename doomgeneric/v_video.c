@@ -83,11 +83,28 @@ static vpatchclipfunc_t patchclip_callback = NULL;
 
 static short base_xmap[ORIGWIDTH + 1];
 static short base_ymap[ORIGHEIGHT + 1];
-static short shift_xmap[ORIGWIDTH + 1];
-static short shift_ymap[ORIGHEIGHT + 1];
+
+// A shift layout's two tables. The HUD asks for the same four shifts every
+// frame, and building a pair is 500 entries, so the last few are kept.
+#define SHIFT_MAPS 8
+
+typedef struct
+{
+    boolean made;
+    int xshift, yshift;
+    short xmap[ORIGWIDTH + 1];
+    short ymap[ORIGHEIGHT + 1];
+} shift_map_t;
+
+static shift_map_t shift_maps[SHIFT_MAPS];
+static int shift_next;
 
 short *v_xmap = base_xmap;
 short *v_ymap = base_ymap;
+
+// The layout in use is a shift: an ORIG pixel is one pixel of the buffer,
+// or none where it is off the buffer.
+static boolean v_unit = false;
 
 static v_layout_t v_layout = (v_layout_t) -1;
 
@@ -147,24 +164,43 @@ int V_BarTop(void)
 
 void V_UseShiftLayout(int xshift, int yshift)
 {
+    shift_map_t *m;
     int i, v;
 
-    // Clamped: an ORIG column or row that lands outside the buffer gets
-    // zero size, so the drawing code skips it.
-    for (i = 0; i <= ORIGWIDTH; i++)
+    for (i = 0; i < SHIFT_MAPS; i++)
     {
-        v = i + xshift;
-        shift_xmap[i] = v < 0 ? 0 : v > SCREENWIDTH ? SCREENWIDTH : v;
+        m = &shift_maps[i];
+
+        if (m->made && m->xshift == xshift && m->yshift == yshift)
+            break;
     }
 
-    for (i = 0; i <= ORIGHEIGHT; i++)
+    if (i == SHIFT_MAPS)
     {
-        v = i + yshift;
-        shift_ymap[i] = v < 0 ? 0 : v > SCREENHEIGHT ? SCREENHEIGHT : v;
+        m = &shift_maps[shift_next];
+        shift_next = (shift_next + 1) % SHIFT_MAPS;
+        m->made = true;
+        m->xshift = xshift;
+        m->yshift = yshift;
+
+        // Clamped: an ORIG column or row that lands outside the buffer gets
+        // zero size, so the drawing code skips it.
+        for (i = 0; i <= ORIGWIDTH; i++)
+        {
+            v = i + xshift;
+            m->xmap[i] = v < 0 ? 0 : v > SCREENWIDTH ? SCREENWIDTH : v;
+        }
+
+        for (i = 0; i <= ORIGHEIGHT; i++)
+        {
+            v = i + yshift;
+            m->ymap[i] = v < 0 ? 0 : v > SCREENHEIGHT ? SCREENHEIGHT : v;
+        }
     }
 
-    v_xmap = shift_xmap;
-    v_ymap = shift_ymap;
+    v_xmap = m->xmap;
+    v_ymap = m->ymap;
+    v_unit = true;
 }
 
 void V_UseBarLayout(void)
@@ -176,6 +212,7 @@ void V_RestoreLayout(void)
 {
     v_xmap = base_xmap;
     v_ymap = base_ymap;
+    v_unit = false;
 }
 
 // Draw one run of patch pixels. x, y are ORIG coordinates and must already
@@ -190,6 +227,26 @@ static inline void V_DrawPost(int x, int y, const byte *source, int count)
     int i, n;
     byte *dest;
     byte c;
+
+    // A shift layout, and no pixel of this run off the buffer: one pixel
+    // for each of the patch's, down one column.
+    if (v_unit && dx1 - dx == 1 && ym[count] - ym[0] == count)
+    {
+        dest = dest_screen + ym[0] * SCREENWIDTH + dx;
+
+        if (trans)
+        {
+            for (i = 0; i < count; i++, dest += SCREENWIDTH)
+                *dest = trans[source[i]];
+        }
+        else
+        {
+            for (i = 0; i < count; i++, dest += SCREENWIDTH)
+                *dest = source[i];
+        }
+
+        return;
+    }
 
     for ( ; dx < dx1; dx++)
     {

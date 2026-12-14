@@ -257,6 +257,19 @@ void PagerBlit_Init(unsigned int w, unsigned int h)
 // Average of two RGB565 pixels, per channel, without unpacking.
 #define AVG565(a, b) ((uint16_t) ((((a) ^ (b)) & 0xF7DE) >> 1) + ((a) & (b)))
 
+// PAL16(p, i): colour i of palette p. On the Pager's 24KEc this is the
+// DSP extension's indexed load (lhx), which the compiler has for signed
+// halfwords and does not choose by itself for this table: asked for by
+// name, a pixel of the blitters below is four instructions (load the
+// byte, double it, lhx, store) where plain indexing compiles to five. lhx
+// sign-extends, and only the low 16 bits are stored. Any other compiler
+// gets the plain expression.
+#ifdef __mips_dsp
+#define PAL16(p, i) ((uint16_t) __builtin_mips_lhx((void *) (p), (int) (i) << 1))
+#else
+#define PAL16(p, i) ((p)[i])
+#endif
+
 // The game buffer is exactly the panel: nothing to scale, only the quarter
 // turn. Panel row y is game column y read bottom to top, so walk up that
 // column instead of looking each pixel up.
@@ -275,13 +288,13 @@ static HOT_FUNC void blit_native(const byte *src, uint16_t *dst)
 
         for (; x + 3 < SCREENHEIGHT; x += 4, s -= 4 * SCREENWIDTH)
         {
-            dst[x]   = p0[s[0]];
-            dst[x+1] = p1[s[-SCREENWIDTH]];
-            dst[x+2] = p0[s[-2 * SCREENWIDTH]];
-            dst[x+3] = p1[s[-3 * SCREENWIDTH]];
+            dst[x]   = PAL16(p0, s[0]);
+            dst[x+1] = PAL16(p1, s[-SCREENWIDTH]);
+            dst[x+2] = PAL16(p0, s[-2 * SCREENWIDTH]);
+            dst[x+3] = PAL16(p1, s[-3 * SCREENWIDTH]);
         }
         for (; x < SCREENHEIGHT; x++, s -= SCREENWIDTH)
-            dst[x] = ((x & 1) ? p1 : p0)[*s];
+            dst[x] = PAL16((x & 1) ? p1 : p0, *s);
     }
 }
 
@@ -305,13 +318,13 @@ static HOT_FUNC void blit_nearest(const byte *src, uint16_t *dst,
 
         for (; x + 3 < panelw; x += 4)
         {
-            dst[x]   = p0[s[rowofs[x]]];
-            dst[x+1] = p1[s[rowofs[x+1]]];
-            dst[x+2] = p0[s[rowofs[x+2]]];
-            dst[x+3] = p1[s[rowofs[x+3]]];
+            dst[x]   = PAL16(p0, s[rowofs[x]]);
+            dst[x+1] = PAL16(p1, s[rowofs[x+1]]);
+            dst[x+2] = PAL16(p0, s[rowofs[x+2]]);
+            dst[x+3] = PAL16(p1, s[rowofs[x+3]]);
         }
         for (; x < panelw; x++)
-            dst[x] = ((x & 1) ? p1 : p0)[s[rowofs[x]]];
+            dst[x] = PAL16((x & 1) ? p1 : p0, s[rowofs[x]]);
     }
 }
 
