@@ -42,6 +42,7 @@
 
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 //#include "dosbox.h"
@@ -564,7 +565,7 @@ static void Operator__WriteE0(Operator *self, const Chip* chip, Bit8u val ) {
 	self->waveHandler = WaveHandlerTable[ waveForm ];
 #else
 	self->waveBase = WaveTable + WaveBaseTable[ waveForm ];
-	self->waveStart = WaveStartTable[ waveForm ] << WAVE_SH;
+	self->waveStart = (Bit32u) WaveStartTable[ waveForm ] << WAVE_SH;
 	self->waveMask = WaveMaskTable[ waveForm ];
 #endif
 }
@@ -704,7 +705,7 @@ static void Channel__SetChanData(Channel *self, const Chip* chip, Bit32u data ) 
                 Operator__UpdateAttenuation(Channel__Op( self, 0 ));
                 Operator__UpdateAttenuation(Channel__Op( self, 1 ));
 	}
-	if ( change & ( 0xff << SHIFT_KEYCODE ) ) {
+	if ( change & ( 0xffu << SHIFT_KEYCODE ) ) {
                 Operator__UpdateRates(Channel__Op( self, 0 ), chip);
                 Operator__UpdateRates(Channel__Op( self, 1 ), chip);
 	}
@@ -1392,11 +1393,11 @@ void Chip__Setup(Chip *self, Bit32u rate ) {
 			if ( diff < 0 ) {
 				//Better than the last time
 				Bit32s mul = ((original - diff) << 12) / original;
-				guessAdd = ((guessAdd * mul) >> 12);
+				guessAdd = ((Bit32s) ((Bit32u) guessAdd * (Bit32u) mul) >> 12);
 				guessAdd++;
 			} else if ( diff > 0 ) {
 				Bit32s mul = ((original - diff) << 12) / original;
-				guessAdd = (guessAdd * mul) >> 12;
+				guessAdd = (Bit32s) ((Bit32u) guessAdd * (Bit32u) mul) >> 12;
 				guessAdd--;
 			}
 		}
@@ -1541,7 +1542,6 @@ void DBOPL_InitTables( void ) {
 	}
 	//Create a table with offsets of the channels from the start of the chip
 	{ // haleyjd 09/09/10: Driving me #$%^@ insane
-		Chip *chip = NULL;
 		for ( i = 0; i < 32; i++ ) {
 			Bitu index = i & 0xf;
 			Bitu blah; // haleyjd 09/09/10
@@ -1556,7 +1556,7 @@ void DBOPL_InitTables( void ) {
 			//Add back the bits for highest ones
 			if ( i >= 16 )
 				index += 9;
-			blah = (Bitu) ( &(chip->chan[ index ]) );
+			blah = offsetof( Chip, chan ) + index * sizeof( Channel );
 			ChanOffsetTable[i] = blah;
 		}
 		//Same for operators
@@ -1564,7 +1564,6 @@ void DBOPL_InitTables( void ) {
 			Bitu chNum; // haleyjd 09/09/10
 			Bitu opNum;
 			Bitu blah;
-			Channel* chan = NULL;
 			if ( i % 8 >= 6 || ( (i / 8) % 4 == 3 ) ) {
 				OpOffsetTable[i] = 0;
 				continue;
@@ -1574,7 +1573,7 @@ void DBOPL_InitTables( void ) {
 			if ( chNum >= 12 )
 				chNum += 16 - 12;
 			opNum = ( i % 8 ) / 3;
-			blah = (Bitu) ( &(chan->op[opNum]) );
+			blah = offsetof( Channel, op ) + opNum * sizeof( Operator );
 			OpOffsetTable[i] = ChanOffsetTable[ chNum ] + blah;
 		}
 #if 0
