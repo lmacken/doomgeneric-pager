@@ -32,14 +32,20 @@ unsigned int I_PagerSound_Rate(void);
 boolean I_PagerSound_Render(int16_t *out);
 
 /* The music setups: 0 is no music, 1 to PAGER_MUSIC_MODES - 1 are the
-   ones in i_pagersound.c (mus_setups). The song that is on starts again
+   ones in i_pagersound.c (mus_setups), the first of them the one a first
+   start plays. The song that is on starts again
    in the new setup, or stops. Before the module's Init, or where there is
    no music to be had, the choice is kept and nothing more happens.
 
    Where this is never called, as in the tools, music plays as the options
    say (-mussynth and the others). */
-#define PAGER_MUSIC_MODES 8
+#define PAGER_MUSIC_MODES 4
 
 void I_PagerSound_SetMusic(int mode);
+
+/* From the OPL player, for a note on the percussion channel (its key, its
+   velocity, the channel's volume). Nonzero when the mixer plays that drum
+   itself, from one of its kits (-opldrums), and the chip is to play none. */
+int I_PagerSound_OplDrum(int key, int vel, int chan_vol);
 
 #endif

@@ -17,4 +17,8 @@ int32_t OPL_Pager_Render(int32_t *acc, int frames, int gain_q8);
 
 int OPL_Pager_Busy(void);
 
+/* For one of the player's callbacks while it runs: how many frames into
+   the block being rendered it is due. 0 at any other time. */
+int OPL_Pager_Offset(void);
+
 #endif

@@ -32,6 +32,9 @@
 #include "z_zone.h"
 
 #include "opl.h"
+#ifdef FEATURE_PAGER_SOUND
+#include "i_pagersound.h"
+#endif
 
 // Pager: doomgeneric's i_sound.h predates this. The driver version selects
 // between DMX's voice allocation quirks; v1.9 is what the IWADs shipped with.
@@ -1060,6 +1063,15 @@ static void KeyOnEvent(opl_track_data_t *track, midi_event_t *event)
         {
             return;
         }
+
+#ifdef FEATURE_PAGER_SOUND
+        // The Pager's mixer plays the drum itself when it has been given
+        // a kit for this synth (-opldrums). The chip then plays none.
+        if (I_PagerSound_OplDrum(key, volume, channel->volume))
+        {
+            return;
+        }
+#endif
 
         instrument = &percussion_instrs[key - 35];
 

@@ -200,6 +200,14 @@ static int32_t Generate(int32_t *acc, int n, int gain_q8)
     return peak;
 }
 
+static int callback_at;             /* frames into the block, for the callback
+                                       that is running */
+
+int OPL_Pager_Offset(void)
+{
+    return in_callback ? callback_at : 0;
+}
+
 int32_t OPL_Pager_Render(int32_t *acc, int total, int gain_q8)
 {
     int32_t peak = 0;
@@ -254,6 +262,7 @@ int32_t OPL_Pager_Render(int32_t *acc, int total, int gain_q8)
             if (!OPL_Queue_Pop(callback_queue, &callback, &callback_data))
                 break;
             in_callback = 1;
+            callback_at = filled;
             callback(callback_data);
             in_callback = 0;
         }

@@ -27,14 +27,11 @@
 //                      from p_inter.c and p_pspr.c.
 //   -leds <0|1>        the D-pad lights flash red when hurt, and are dark
 //                      otherwise (default 1). Here.
-//   -music <0-7>       music on the buzzer, which has no bass: an
-//                      experiment, and off unless asked for (default 0).
-//                      1: two square-wave voices; 2: three of them,
-//                      and noise for drums; 3 to 5: two voices and a
-//                      drum kit on a voice of its own (soft noise;
-//                      blips; kick and snare only); 6: the Sound
-//                      Blaster's OPL chip in software; 7: the same with
-//                      its bass left in, which comes out as fuzz. In
+//   -music <0-3>       music on the buzzer, which has no bass (default
+//                      1). 0: none. 1: the Sound Blaster's OPL chip in
+//                      software, its drums played by a kit of the
+//                      mixer's; 2: two square-wave voices; 3: those and
+//                      soft drums on a voice of their own. In
 //                      i_pagersound.c, where the setups are
 //                      (I_PagerSound_SetMusic): the song that is on
 //                      starts again in the new one.
@@ -77,8 +74,7 @@
 static const char *const off_on[] = { "OFF", "ON" };
 static const char *const cross_states[] = { "OFF", "ON", "TARGET" };
 static const char *const vib_states[] = { "OFF", "HITS", "ALL" };
-static const char *const music_states[] = { "OFF", "PULSE", "PULSE+DRUMS", "SOFT DRUMS", "BLIP DRUMS",
-                                            "KICK+SNARE", "OPL", "OPL FUZZ" };
+static const char *const music_states[] = { "OFF", "OPL", "PULSE", "PULSE+DRUMS" };
 
 pgx_t pgx[PGX_COUNT] =
 {
@@ -89,7 +85,7 @@ pgx_t pgx[PGX_COUNT] =
     { "crosshair", "CROSSHAIR",      "TARGET: RED WHEN A SHOT WOULD HIT", 0, 2, cross_states },
     { "vibrate",   "VIBRATION",      "ALL: ALSO YOUR GUNS AND PICKUPS", 2, 2, vib_states },
     { "leds",      "D-PAD LIGHTS",   "FLASH RED WHEN YOU ARE HIT",     1, 1, off_on },
-    { "music",     "MUSIC",          "EXPERIMENTAL: THE BUZZER HAS NO BASS", 0, PAGER_MUSIC_MODES - 1, music_states },
+    { "music",     "MUSIC",          "ON A BUZZER, WHICH HAS NO BASS", 1, PAGER_MUSIC_MODES - 1, music_states },
 };
 
 static const char *features_file;

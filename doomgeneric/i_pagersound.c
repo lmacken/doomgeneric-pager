@@ -39,11 +39,11 @@
  *              OPL2 (DBOPL). MUS and MIDI lumps.
  *     Music can be ducked under effects (-musduck).
  *     The game does not leave the choice to these options: the player
- *     picks, on the "Pager extras" page, no music (which is what a first
- *     start begins with) or one of seven setups of the two synths, and the
- *     song that is on starts again in it (I_PagerSound_SetMusic, -music in
- *     pager_extras.c). The options below still count there: one that is
- *     given stays as given in every setup.
+ *     picks, on the "Pager extras" page, no music or one of three setups
+ *     of the two synths (the first, OPL, is what a first start plays), and
+ *     the song that is on starts again in it (I_PagerSound_SetMusic,
+ *     -music in pager_extras.c). The options below still count there: one
+ *     that is given stays as given in every setup.
  *   - Everything then goes through the shaping the stock `pwmplay` uses for
  *     MP3s: high-pass, a boost at the buzzer's resonance, soft clip.
  *
@@ -59,6 +59,12 @@
  *                      ear-tested, the buzzer needs it)
  *   -sndsplit <hz>     split: crossover between lows and highs (default 1200)
  *   -sndlow <pct>      split: level of the clipped lows (default 100)
+ *   -sndpreroll <ms>   silence written when the stream opens, ahead of the
+ *                      sound that opened it (default 32). The driver fades
+ *                      every new stream in over 30 ms, and with it the
+ *                      attack of that sound, which with no music on is
+ *                      nearly every one. 0: none, and the first sound is
+ *                      not 32 ms late
  *   -sndpitch <pct>    play effects faster and higher (default 100)
  *   -sndpc <0|1|2>     PC speaker effects: 1 = instead of the digital ones,
  *                      2 = on top of them (default 0)
@@ -67,7 +73,8 @@
  *   -mussynth <name>   pulse or opl (default pulse; in the game, what
  *                      the setup chosen with -music says, and so for the
  *                      other -mus options that a setup sets: -mustranspose,
- *                      -musdrive, -musduck, -mushpf, -musvoices, -musdrums)
+ *                      -musdrive, -musduck, -mushpf, -musvoices, -musdrums,
+ *                      -musos, -opldrums)
  *   -musgain <pct>     music level relative to effects (default 100). At 0,
  *                      or with the game's music volume at 0, the synth is
  *                      not run at all
@@ -90,7 +97,12 @@
  *                      that take one of the voices. 2 to 4 have a voice
  *                      of their own: soft noise; a kick and toms of
  *                      falling tones; kick and snare only
- *   -musos <1|2>       opl: run the chip at 2x the output rate (default 1)
+ *   -musos <1|2>       opl: run the chip at 2x the output rate (default 1;
+ *                      the game's OPL setup says 2)
+ *   -opldrums <0|2-4>  opl: one of the kits of -musdrums in place of the
+ *                      chip's own percussion, played by the mixer after
+ *                      the chip's clipper (default 0: the chip plays its
+ *                      own; the game's OPL setup says 2, the soft noise)
  *   -sndlog            keep underrun/usage stats in /tmp/doom-snd.log,
  *                      with how much of the sound the clippers flattened
  *                      and for how many periods a music synth was run
@@ -743,29 +755,26 @@ static boolean music_ready;         /* the music module's Init succeeded */
 static int mus_drive_pct = 100;
 static int mus_duck_pct = 100;
 static int mus_os = 1;
+static int preroll_ms = 32;         /* -sndpreroll */
 
 /* The setups of the "Pager extras" page (I_PagerSound_SetMusic, modes 1
-   to 7; 0 is no music), with the music stepping back to a quarter while
-   effects sound. Modes 1, 2, 6 and 7 are the four that were first compared
-   by ear on the buzzer, as they were played then; 3 to 5 are the two pulse
-   voices with a drum kit (-musdrums 2 to 4) on a voice of its own, to be
-   compared. An option given on the command line stays as given, in any of
-   them. */
+   to 3; 0 is no music), with the music stepping back to a quarter while
+   effects sound. They are the three that held up when the setups there
+   were (seven of them, and more behind options) were compared by ear on
+   the buzzer, round against round. The first is the one a first start
+   plays: OPL, with the chip at twice the output rate, its bass filtered
+   out ahead of the clipper, and its percussion played by the mixer's soft
+   noise kit in place of the chip's own. An option given on the command
+   line stays as given, in any of them. */
 typedef struct {
     int synth, transpose, drive_pct, hpf_hz, nvoices, drums, duck_pct;
+    int os, opl_drums;
 } mus_setup_t;
 
 static const mus_setup_t mus_setups[PAGER_MUSIC_MODES - 1] = {
-    { SYNTH_PULSE, 24, 100,    0, 2, 0, 25 },   /* two square-wave voices */
-    { SYNTH_PULSE, 24, 100,    0, 3, 1, 25 },   /* three, and bursts of noise
-                                                   for drums, which take one */
-    { SYNTH_PULSE, 24, 100,    0, 2, 2, 25 },   /* two, and soft drums */
-    { SYNTH_PULSE, 24, 100,    0, 2, 3, 25 },   /* two, and drums of blips */
-    { SYNTH_PULSE, 24, 100,    0, 2, 4, 25 },   /* two, kick and snare only */
-    { SYNTH_OPL,    0, 600, 1000, 0, 0, 25 },   /* OPL, its bass filtered out
-                                                   ahead of the clipper */
-    { SYNTH_OPL,    0, 300,    0, 0, 0, 25 },   /* OPL, the bass left to the
-                                                   clipper: fuzzy */
+    { SYNTH_OPL,    0, 600, 1000, 0, 0, 25, 2, 2 },   /* OPL */
+    { SYNTH_PULSE, 24, 100,    0, 2, 0, 25, 1, 0 },   /* two square-wave voices */
+    { SYNTH_PULSE, 24, 100,    0, 2, 2, 25, 1, 0 },   /* two, and soft drums */
 };
 
 static int mus_mode = -1;           /* as last asked for; -1: never, and the
@@ -825,6 +834,9 @@ typedef struct {
        its level in percent, what it is, and for a tone (noise_hold 0) how
        its pitch falls */
     int drum_total, drum_level, drum_kind;
+    /* samples to wait before it starts (a drum the OPL player asked for
+       in the middle of a period) */
+    int delay;
     int32_t inc_step;
 } mus_voice_t;
 
@@ -840,6 +852,7 @@ static int mus_transpose = 24;
 static boolean mus_transpose_set, mus_drive_set;
 static int mus_nvoices = 2;         /* ear-tested: 2 beats 4 on the buzzer */
 static int mus_duty_pct = 50;
+static int opl_drums = 0;           /* -opldrums: a kit for the OPL synth */
 static int mus_drums = 0;           /* 0 none (ear-tested: cleaner without),
                                        1 bursts of noise that take a voice,
                                        2 to 4 the kits of mus_kits */
@@ -972,11 +985,12 @@ static const mus_drum_t mus_kits[3][DRUM_KINDS] = {
     },
 };
 
-static void MusDrum(int note, int vel)
+/* A drum of kit `kit`, to start `delay` samples from now. */
+static void MusDrum(int kit, int note, int vel, int delay)
 {
     mus_voice_t *v = &mus_voices[MUS_DRUM_SLOT];
     int kind = DrumKind(note);
-    const mus_drum_t *d = &mus_kits[mus_drums - 2][kind];
+    const mus_drum_t *d = &mus_kits[kit - 2][kind];
 
     if (d->ms == 0)
         return;
@@ -984,6 +998,7 @@ static void MusDrum(int note, int vel)
         return;
 
     memset(v, 0, sizeof(*v));
+    v->delay = delay;
     v->on = true;
     v->chan = MUS_PERC;
     v->note = note;
@@ -1036,7 +1051,7 @@ static void MusNoteOn(int ch, int note, int vel)
             return;
         if (mus_drums > 1)
         {
-            MusDrum(note, vel);
+            MusDrum(mus_drums, note, vel, 0);
             return;
         }
     }
@@ -1679,6 +1694,40 @@ static boolean opl_render(int32_t *buf)
     return opl_quiet < OPL_QUIET_PERIODS;
 }
 
+/* -opldrums: a note of the percussion channel that the OPL player hands
+   over (I_PagerSound_OplDrum, from one of its callbacks, which run inside
+   OPL_Pager_Render and so with mix_lock held), and the drum it starts,
+   added to a period of the chip's music after that has been through its
+   clipper. The chip's percussion goes through its high-pass and its
+   clipper with everything else; the kit's does not. */
+int I_PagerSound_OplDrum(int key, int vel, int chan_vol)
+{
+    if (opl_drums < 2 || mus_synth != SYNTH_OPL)
+        return 0;
+
+    mus_chan_vol[MUS_PERC] = (uint8_t) (chan_vol < 0 ? 0 : chan_vol > 127 ? 127 : chan_vol);
+    MusDrum(opl_drums, key, vel < 0 ? 0 : vel > 127 ? 127 : vel, OPL_Pager_Offset());
+    return 1;
+}
+
+static void opl_kit_drum(int32_t *mus)
+{
+    mus_voice_t *v = &mus_voices[MUS_DRUM_SLOT];
+
+    if (v->on && v->noise_left > 0 && v->drum_total > 0)
+    {
+        int skip = v->delay < PERIOD_FRAMES ? v->delay : PERIOD_FRAMES;
+
+        /* the music's volume comes after this, in music_mix */
+        v->delay -= skip;
+        if (skip < PERIOD_FRAMES)
+            MusRenderDrum(v, mus + skip, PERIOD_FRAMES - skip,
+                          MUS_PEAK * v->vel / 127 * mus_chan_vol[MUS_PERC] / 127);
+        if (v->noise_left == 0)
+            v->on = false;
+    }
+}
+
 /* ---- music into the mix ----------------------------------------------------- */
 
 #define DUCK_THRESHOLD 1500         /* effects quieter than this don't duck */
@@ -1748,6 +1797,9 @@ static boolean music_mix(int32_t *acc, int32_t fx_peak)
         stat_mus_frames += busy;
         stat_mus_clipped += clipped;
     }
+
+    if (mus_synth == SYNTH_OPL && opl_drums)
+        opl_kit_drum(mus);
 
     /* Ducking: step aside quickly when an effect starts, come back over a
        tenth of a second. The gain glides across the period. */
@@ -1840,8 +1892,12 @@ static void *mix_thread_main(void *arg)
     static int32_t acc[PERIOD_FRAMES];
     static int16_t out[PERIOD_FRAMES];
     sigset_t all;
+    static const int16_t silence[PERIOD_FRAMES];
     boolean streaming = false;
     int tail = 0;
+    /* -sndpreroll in periods, rounded up */
+    const int preroll = (int) ((preroll_ms * out_rate / 1000 + PERIOD_FRAMES - 1) / PERIOD_FRAMES);
+    int k;
 
     (void) arg;
 
@@ -1892,6 +1948,15 @@ static void *mix_thread_main(void *arg)
                 break;
             streaming = true;
             stat_streams++;
+
+            /* The driver fades a new stream in over 30 ms. Let that pass
+               over silence, so that the sound which opened the stream
+               keeps its attack. */
+            for (k = 0; k < preroll; k++)
+            {
+                if (!pcm_write(silence, PERIOD_FRAMES))
+                    break;
+            }
         }
         if (!pcm_write(out, PERIOD_FRAMES))
         {
@@ -2131,6 +2196,10 @@ static boolean I_Pager_InitSound(boolean _use_sfx_prefix)
     mus_drums = ArgInt("-musdrums", mus_drums, 0, 4);
     mus_duty = (uint32_t) (4294967296.0 * mus_duty_pct / 100.0);
     mus_os = ArgInt("-musos", mus_os, 1, 2);
+    opl_drums = ArgInt("-opldrums", opl_drums, 0, 4);
+    if (opl_drums == 1)
+        opl_drums = 0;
+    preroll_ms = ArgInt("-sndpreroll", preroll_ms, 0, 200);
 
     snd_log = M_CheckParm("-sndlog") > 0;
     InitFilters();
@@ -2616,6 +2685,10 @@ static void MusSetMode(void)
             if (!Given("-musdrums"))
                 mus_drums = s->drums;
         }
+        if (!Given("-musos"))
+            mus_os = s->os;
+        if (!Given("-opldrums"))
+            opl_drums = s->opl_drums;
         /* A trace is of what the game asked for, not of how it sounds:
            the pulse synth is enough for it, as in I_Pager_InitSound */
         if (trace_fp != NULL)
