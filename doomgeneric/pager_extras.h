@@ -16,6 +16,7 @@ typedef enum
     PGX_AUTOSAVE,
     PGX_SECRETS,
     PGX_CROSSHAIR,
+    PGX_STATUSBAR,
     PGX_VIBRATE,
     PGX_LEDS,
     PGX_MUSIC,
@@ -40,6 +41,7 @@ extern pgx_t pgx[PGX_COUNT];
 #define pgx_secrets     (pgx[PGX_SECRETS].value)
 #define pgx_crosshair   (pgx[PGX_CROSSHAIR].value)   // 1 on, 2 shows a target
 #define pgx_vibrate     (pgx[PGX_VIBRATE].value)     // 1 hits, 2 guns and pickups too
+#define pgx_statusbar   (pgx[PGX_STATUSBAR].value)   // 0 the HUD, 1 the bar over the width, 2 the bar at its own size
 #define pgx_leds        (pgx[PGX_LEDS].value)
 #define pgx_music       (pgx[PGX_MUSIC].value)       // 0 none, or a setup of i_pagersound.c
 

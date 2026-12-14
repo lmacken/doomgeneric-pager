@@ -240,6 +240,12 @@ void D_Display (void)
 			redrawsbar = true;
 		if (inhelpscreensstate && !inhelpscreens)
 			redrawsbar = true;              // just put away the help screen
+		// A menu writes straight to the screen, and some of ours reach
+		// down to where the status bar is (the last row of Options): the
+		// bar is drawn afresh under a menu and once it has gone, so that
+		// nothing of a menu stays on it.
+		if (menuactive || menuactivestate)
+			redrawsbar = true;
 		ST_Drawer (viewheight == SCREENHEIGHT, redrawsbar );
 		fullscreen = viewheight == SCREENHEIGHT;
 		break;

@@ -18,10 +18,18 @@
 //                      back to the last save of the level instead of a
 //                      pistol start (default 1). In g_game.c; never in a
 //                      demo or a net game.
-//   -secrets <0|1>     say so when a secret is found (default 0). In
-//                      p_spec.c.
+//   -secrets <0|1>     say so when a secret is found (default 1; DOOM
+//                      itself says nothing, and counts them up at the end
+//                      of the level). In p_spec.c.
 //   -crosshair <0-2>   1: a cross where the shots go; 2: it turns red when
 //                      something would be hit (default 0). Here.
+//   -statusbar <0-2>   0: the HUD, health, armour, ammo and keys drawn
+//                      over a view that fills the screen (default). 1:
+//                      DOOM's status bar across the width, with the view
+//                      above it. 2: the bar at its own size, centred.
+//                      -sbar hud|stretch|1x says the same by name. In
+//                      v_video.c (v_barmode) and st_stuff.c; here it can
+//                      be changed while the game runs.
 //   -vibrate <0-2>     the motor, 1: when hurt; 2: also for the player's
 //                      own guns and for pickups (default 2). Here, called
 //                      from p_inter.c and p_pspr.c.
@@ -73,6 +81,7 @@
 
 static const char *const off_on[] = { "OFF", "ON" };
 static const char *const cross_states[] = { "OFF", "ON", "TARGET" };
+static const char *const bar_states[] = { "HUD", "BAR", "BAR 1:1" };
 static const char *const vib_states[] = { "OFF", "HITS", "ALL" };
 static const char *const music_states[] = { "OFF", "OPL", "PULSE", "PULSE+DRUMS" };
 
@@ -81,11 +90,12 @@ pgx_t pgx[PGX_COUNT] =
     { "alwaysrun", "ALWAYS RUN",     "RUN WITHOUT A RUN KEY",          0, 1, off_on },
     { "autouse",   "AUTO USE",       "DOORS AND SWITCHES YOU WALK UP TO", 1, 1, off_on },
     { "autosave",  "AUTOSAVE",       "SAVE EACH LEVEL, RELOAD ON DEATH", 1, 1, off_on },
-    { "secrets",   "SECRET MESSAGE", "SAY WHEN A SECRET IS FOUND",     0, 1, off_on },
+    { "secrets",   "SECRET MESSAGE", "SAY WHEN A SECRET IS FOUND",     1, 1, off_on },
     { "crosshair", "CROSSHAIR",      "TARGET: RED WHEN A SHOT WOULD HIT", 0, 2, cross_states },
+    { "statusbar", "STATUS BAR",     "DOOM'S BAR, OR A HUD AND MORE TO SEE", 0, 2, bar_states },
     { "vibrate",   "VIBRATION",      "ALL: ALSO YOUR GUNS AND PICKUPS", 2, 2, vib_states },
     { "leds",      "D-PAD LIGHTS",   "FLASH RED WHEN YOU ARE HIT",     1, 1, off_on },
-    { "music",     "MUSIC",          "ON A BUZZER, WHICH HAS NO BASS", 1, PAGER_MUSIC_MODES - 1, music_states },
+    { "music",     "MUSIC",          "",                               1, PAGER_MUSIC_MODES - 1, music_states },
 };
 
 static const char *features_file;
@@ -386,6 +396,18 @@ static void ApplyMusic (void)
 #endif
 }
 
+// The status bar setting, to the drawing code: the view is sized again
+// at the next frame, as when the screen size is changed in the menu, and
+// with that the bar or the HUD is drawn afresh.
+static void ApplyBar (void)
+{
+    extern boolean setsizeneeded;
+
+    v_barmode = pgx_statusbar == 1 ? V_BAR_STRETCH
+              : pgx_statusbar == 2 ? V_BAR_NATIVE : V_BAR_HUD;
+    setsizeneeded = true;
+}
+
 static void LoadFeatures (void)
 {
     char line[80], name[32];
@@ -432,6 +454,11 @@ void PGX_Init (void)
             Clamp (&pgx[i], atoi (myargv[p + 1]));
     }
 
+    // -sbar <name> is the status bar setting by name (v_video.c has read
+    // it, and refused a name it does not know)
+    if (M_CheckParmWithArgs ("-sbar", 1) && !M_CheckParmWithArgs ("-statusbar", 1))
+        pgx_statusbar = v_barmode == V_BAR_STRETCH ? 1 : v_barmode == V_BAR_NATIVE ? 2 : 0;
+
     p = M_CheckParmWithArgs ("-features", 1);
     if (p)
     {
@@ -446,6 +473,7 @@ void PGX_Init (void)
 
     ApplyLeds ();
     ApplyMusic ();
+    ApplyBar ();
 }
 
 void PGX_Change (pgx_id_t id, int dir)
@@ -464,6 +492,8 @@ void PGX_Change (pgx_id_t id, int dir)
         Rumble (80);                    // this is what it feels like
     else if (id == PGX_MUSIC)
         ApplyMusic ();                  // and this is what it sounds like
+    else if (id == PGX_STATUSBAR)
+        ApplyBar ();
 
     SaveFeatures ();
 }
