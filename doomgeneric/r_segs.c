@@ -85,6 +85,9 @@ fixed_t		bottomstep;
 
 lighttable_t**	walllights;
 
+// brightmaps apply to the wall being drawn (R_StoreWallRange)
+static boolean	rw_bright;
+
 short*		maskedtexturecol;
 
 
@@ -207,6 +210,12 @@ void R_RenderSegLoop (void)
     int			top;
     int			bottom;
     boolean		needscale = false;
+    // (r_draw.h: -brightmaps) the three tiers' tables of colours that
+    // are lit by themselves, when the frame is drawn in colours and the
+    // wall has its own light
+    const byte*		midbright = rw_bright ? texturebrightmap[midtexture] : NULL;
+    const byte*		topbright = rw_bright ? texturebrightmap[toptexture] : NULL;
+    const byte*		bottombright = rw_bright ? texturebrightmap[bottomtexture] : NULL;
 
 // what a wall column is stepped by down the screen, worked out once for
 // the column, when the first of its tiers is drawn
@@ -300,7 +309,13 @@ void R_RenderSegLoop (void)
 		dc_yh = yh;
 		dc_texturemid = rw_midtexturemid;
 		dc_source = R_GetColumn(midtexture,texturecolumn);
-		colfunc ();
+		if (midbright)
+		{
+		    dc_brightmap = midbright;
+		    R_DrawBrightColumn16 ();
+		}
+		else
+		    colfunc ();
 	    }
 	    ceilingclip[rw_x] = viewheight;
 	    floorclip[rw_x] = -1;
@@ -324,7 +339,13 @@ void R_RenderSegLoop (void)
 		    dc_yh = mid;
 		    dc_texturemid = rw_toptexturemid;
 		    dc_source = R_GetColumn(toptexture,texturecolumn);
-		    colfunc ();
+		    if (topbright)
+		    {
+			dc_brightmap = topbright;
+			R_DrawBrightColumn16 ();
+		    }
+		    else
+			colfunc ();
 		    ceilingclip[rw_x] = mid;
 		}
 		else
@@ -355,7 +376,13 @@ void R_RenderSegLoop (void)
 		    dc_texturemid = rw_bottomtexturemid;
 		    dc_source = R_GetColumn(bottomtexture,
 					    texturecolumn);
-		    colfunc ();
+		    if (bottombright)
+		    {
+			dc_brightmap = bottombright;
+			R_DrawBrightColumn16 ();
+		    }
+		    else
+			colfunc ();
 		    floorclip[rw_x] = mid;
 		}
 		else
@@ -736,6 +763,7 @@ R_StoreWallRange
     if (markfloor)
 	floorplane = R_CheckPlane (floorplane, rw_x, rw_stopx-1);
 
+    rw_bright = r_brightmaps && direct_frame != NULL && !fixedcolormap;
     R_RenderSegLoop ();
 
     

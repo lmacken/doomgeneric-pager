@@ -419,6 +419,11 @@ R_DrawVisSprite
 	dc_translation = translationtables - 256 +
 	    ( (vis->mobjflags & MF_TRANSLATION) >> (MF_TRANSSHIFT-8) );
     }
+    else if (vis->blend && direct_frame != NULL)
+    {
+	// see-through, in a frame that is drawn in colours (r_draw.h)
+	colfunc = vis->blend == BLEND_ADD ? R_DrawAddColumn16 : R_DrawOverColumn16;
+    }
 	
     // vis->xiscale steps across the sprite, vis->yiscale down it. The two
     // differ unless the view's pixels are square in DOOM's terms.
@@ -444,6 +449,50 @@ R_DrawVisSprite
 }
 
 
+
+// Is this thing drawn see-through (r_draw.h, -translucent), and how. The
+// things are the ones Crispy Doom draws so, told by what they are and not
+// by a flag of their own, so that the game and its saves know nothing of
+// it: the fire of the arch-vile and of the spawn cube, the smoke of a
+// revenant's rocket, every monster's fireball and the player's plasma and
+// BFG shots, puffs, the fog of a teleport and of an item that comes back,
+// the four spheres; and any missile once it has hit, which is its
+// explosion.
+static int R_ThingBlend (const mobj_t *thing)
+{
+    if (!r_translucent)
+	return BLEND_NONE;
+
+    switch (thing->type)
+    {
+      case MT_FIRE:
+      case MT_SMOKE:
+      case MT_FATSHOT:
+      case MT_BRUISERSHOT:
+      case MT_SPAWNFIRE:
+      case MT_TROOPSHOT:
+      case MT_HEADSHOT:
+      case MT_PLASMA:
+      case MT_BFG:
+      case MT_ARACHPLAZ:
+      case MT_PUFF:
+      case MT_TFOG:
+      case MT_IFOG:
+      case MT_EXTRABFG:
+      case MT_MISC12:
+      case MT_INV:
+      case MT_INS:
+      case MT_MEGA:
+	break;
+
+      default:
+	if (!(thing->info->flags & MF_MISSILE) || (thing->flags & MF_MISSILE))
+	    return BLEND_NONE;
+	break;
+    }
+
+    return (thing->frame & FF_FULLBRIGHT) ? BLEND_ADD : BLEND_OVER;
+}
 
 //
 // R_ProjectSprite
@@ -573,6 +622,7 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;
+    vis->blend = R_ThingBlend (thing);
     vis->scale = yscale<<detailshift;
     vis->yiscale = FixedDiv (FRACUNIT, vis->scale);
     vis->gx = interpx;
@@ -613,7 +663,7 @@ void R_ProjectSprite (mobj_t* thing)
     else if (thing->frame & FF_FULLBRIGHT)
     {
 	// full bright
-	vis->colormap = colormaps;
+	vis->colormap = lightbase;
     }
     
     else
@@ -732,6 +782,7 @@ void R_DrawPSprite (pspdef_t* psp)
     // store information in a vissprite
     vis = &avis;
     vis->mobjflags = 0;
+    vis->blend = BLEND_NONE;
     vis->texturemid = (BASEYCENTER<<FRACBITS)+FRACUNIT/2-(sy-spritetopoffset[lump]);
     vis->x1 = x1 < 0 ? 0 : x1;
     vis->x2 = x2 >= viewwidth ? viewwidth-1 : x2;	
@@ -768,7 +819,7 @@ void R_DrawPSprite (pspdef_t* psp)
     else if (psp->state->frame & FF_FULLBRIGHT)
     {
 	// full bright
-	vis->colormap = colormaps;
+	vis->colormap = lightbase;
     }
     else
     {

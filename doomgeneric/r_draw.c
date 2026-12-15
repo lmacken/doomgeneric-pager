@@ -33,6 +33,8 @@
 
 // Needs access to LFB (guess what).
 #include "v_video.h"
+#include "i_video.h"
+#include "pager_blit.h"
 
 // State.
 #include "doomstat.h"
@@ -638,6 +640,559 @@ static inline unsigned SpanSpot(unsigned position)
 #endif
 
 //
+// The view drawn straight into the panel's image (r_draw.h)
+//
+boolean		r_direct;
+boolean		r_truelight;
+int		r_lightlevels = NUMCOLORMAPS;
+boolean		r_lightdither;
+boolean		r_translucent;
+boolean		r_brightmaps;
+const byte*	dc_brightmap;
+uint16_t*	direct_frame;
+uint16_t*	lightmaps16;
+int		lightdither;
+byte		direct_index[65536];
+
+// A set of light maps for each palette of PLAYPAL, and one more for a
+// palette that is none of them
+static uint16_t*	lightsets;
+static int		setsize;	// entries in a set
+static int		setlevels;	// of its maps, the light levels come first: 32 or 64
+static int		setspecial;	// ... then COLORMAP's maps beyond its 32
+static int		numsets;	// palettes in PLAYPAL
+static int		setgamma = -1;	// the gamma they were made with
+static int		playpal;	// the lump
+
+// What a spectre does to the pixel above or below, in the image: the
+// neighbour down a column of the screen is the one before in the image.
+static int	fuzzoffset16[FUZZTABLE];
+
+// A colour on the panel. Rounding 0, as pager_blit.c has it: what the
+// panel has no bits for is dropped. Rounding 1 and 2, the two of a
+// dither: a colour's place between two of the panel's levels (31 steps of
+// red and blue to 255, 63 of green) is rounded up from a quarter of the
+// way in one and from three quarters in the other, so that the two side
+// by side come out at the colour, where dropping bits is darker by half a
+// step on average, which in a dark picture is some 8 %.
+static inline uint16_t R_Colour565 (int r, int g, int b, int rounding)
+{
+    if (rounding)
+    {
+	const int	up = rounding == 1 ? 191 : 63;
+
+	r = (r*31 + up) / 255;
+	g = (g*63 + up) / 255;
+	b = (b*31 + up) / 255;
+
+	return (r << 11) | (g << 5) | b;
+    }
+
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+
+// ... of a colour as the game has it: DOOM's gamma, then the tuning for
+// the panel, if any (i_video.c), as the palette's colours get them.
+static uint16_t R_PanelColour (int r, int g, int b, int rounding)
+{
+    const byte*	gamma = gammatable[usegamma];
+
+    r = gamma[r];
+    g = gamma[g];
+    b = gamma[b];
+    I_TuneColour (&r, &g, &b);
+
+    return R_Colour565 (r, g, b, rounding);
+}
+
+// The light maps for one palette (768 bytes as PLAYPAL holds them).
+static void R_MakeLightSet (uint16_t *set, const byte *palette)
+{
+    const int	maps = setlevels + setspecial;
+    const int	variants = lightdither ? 2 : 1;
+    uint16_t	pal[256];
+    int		i;
+    int		m;
+    int		v;
+
+    for (i=0 ; i<256 ; i++)
+	pal[i] = R_PanelColour (palette[3*i], palette[3*i+1], palette[3*i+2], 0);
+
+    if (!r_truelight)
+    {
+	// DOOM's: whatever COLORMAP says, in the panel's colours
+	for (i=0 ; i<maps*256 ; i++)
+	    set[i] = pal[colormaps[i]];
+
+	return;
+    }
+
+    for (v=0 ; v<variants ; v++)
+    {
+	uint16_t*	out = set + v*maps*256;
+	const int	rounding = variants == 1 ? 0 : v + 1;
+
+	// The light levels worked out: a share less a level, rounded as
+	// the tool that made COLORMAP rounded, and then the gamma that
+	// the palette's own colours get.
+	for (m=0 ; m<setlevels ; m++)
+	{
+	    const int	light = setlevels - m;
+	    const int	half = setlevels / 2;
+
+	    for (i=0 ; i<256 ; i++)
+	    {
+		const int	r = (palette[3*i] * light + half) / setlevels;
+		const int	g = (palette[3*i+1] * light + half) / setlevels;
+		const int	b = (palette[3*i+2] * light + half) / setlevels;
+
+		out[m*256 + i] = R_PanelColour (r, g, b, rounding);
+	    }
+	}
+
+	// the rest as COLORMAP has them
+	for (i=0 ; i<setspecial*256 ; i++)
+	    out[setlevels*256 + i] = pal[colormaps[NUMCOLORMAPS*256 + i]];
+    }
+}
+
+// The palette that is on from now (I_SetPalette): its set of light maps,
+// and the way back from a colour to an entry of the palette, for the
+// spectre as DOOM draws it. (Every pixel of a frame is then a colour of
+// the palette, drawn through these maps or through the palette itself.
+// Where two entries are one colour on the panel, the lower is taken.)
+void R_DirectPalette (const byte *palette)
+{
+    const byte*		base;
+    int			i;
+    int			n;
+
+    if (!r_direct || colormaps == NULL)
+	return;
+
+    if (lightsets == NULL)
+    {
+	const int	maps = W_LumpLength (W_GetNumForName (DEH_String("COLORMAP"))) / 256;
+
+	playpal = W_GetNumForName (DEH_String("PLAYPAL"));
+	numsets = W_LumpLength (playpal) / 768;
+
+	// the layout: DOOM's, or the light levels there are with -truelight
+	setlevels = r_truelight ? r_lightlevels : NUMCOLORMAPS;
+	setspecial = maps > NUMCOLORMAPS ? maps - NUMCOLORMAPS : 0;
+	setsize = (setlevels + setspecial) * 256;
+	lightdither = r_truelight && r_lightdither ? setsize : 0;
+	if (lightdither)
+	    setsize *= 2;
+
+	// (not from the zone: a megabyte with everything on)
+	lightsets = malloc ((numsets + 1) * setsize * sizeof(*lightsets));
+	if (lightsets == NULL)
+	    I_Error ("R_DirectPalette: no memory for %d sets of light maps", numsets + 1);
+
+	for (i=0 ; i<FUZZTABLE ; i++)
+	    fuzzoffset16[i] = fuzzoffset[i] > 0 ? -1 : 1;
+    }
+
+    base = W_CacheLumpNum (playpal, PU_CACHE);
+
+    if (setgamma != usegamma)
+    {
+	setgamma = usegamma;
+
+	for (n=0 ; n<numsets ; n++)
+	    R_MakeLightSet (lightsets + n*setsize, base + n*768);
+    }
+
+    if (palette == NULL)
+	palette = base;
+
+    if (palette >= base && palette < base + numsets*768
+	&& (palette - base) % 768 == 0)
+    {
+	n = (palette - base) / 768;
+    }
+    else
+    {
+	// not one of PLAYPAL's: made for the occasion
+	n = numsets;
+	R_MakeLightSet (lightsets + n*setsize, palette);
+    }
+
+    lightmaps16 = lightsets + n*setsize;
+
+    for (i=255 ; i>=0 ; i--)
+	direct_index[R_PanelColour (palette[3*i], palette[3*i+1],
+				    palette[3*i+2], 0)] = i;
+}
+
+// R_DrawColumn, into the image. Down the column is backwards along a row
+// of the image, so the pixels of a column lie next to each other here
+// (in the 8-bit buffer they are a screen's width apart).
+HOT_FUNC void R_DrawColumn16 (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+    const byte*		source;
+    const uint16_t*	map;
+ 
+    count = dc_yh - dc_yl; 
+
+    if (UNLIKELY(count < 0)) 
+	return; 
+				 
+#ifdef RANGECHECK 
+    if ((unsigned)dc_x >= SCREENWIDTH
+	|| dc_yl < 0
+	|| dc_yh >= SCREENHEIGHT) 
+	I_Error ("R_DrawColumn16: %i to %i at %i", dc_yl, dc_yh, dc_x); 
+#endif 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    // (through locals: see R_DrawColumn)
+    source = dc_source;
+    map = lightmaps16 + (dc_colormap - lightbase);
+
+    do 
+    {
+	*dest-- = PAL16(map, source[(frac>>FRACBITS)&127]);
+	frac += fracstep;
+	
+    } while (count--); 
+} 
+
+// R_DrawColumn16 with every light map in its two roundings (r_draw.h),
+// taken in a chequerboard: this pixel one, the next one down the other,
+// and the other way round in the next column. Two pixels a turn, each
+// through its own map: a pixel costs what it costs in R_DrawColumn16.
+HOT_FUNC void R_DrawColumn16D (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+    const byte*		source;
+    const uint16_t*	map0;
+    const uint16_t*	map1;
+    int			odd;
+ 
+    count = dc_yh - dc_yl; 
+
+    if (UNLIKELY(count < 0)) 
+	return; 
+				 
+#ifdef RANGECHECK 
+    if ((unsigned)dc_x >= SCREENWIDTH
+	|| dc_yl < 0
+	|| dc_yh >= SCREENHEIGHT) 
+	I_Error ("R_DrawColumn16D: %i to %i at %i", dc_yl, dc_yh, dc_x); 
+#endif 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    source = dc_source;
+    map0 = lightmaps16 + (dc_colormap - lightbase);
+    map1 = map0 + lightdither;
+
+    if ((dc_x + dc_yl) & 1)
+    {
+	const uint16_t*	swap = map0;
+
+	map0 = map1;
+	map1 = swap;
+    }
+
+    // pairs of pixels, and one more if their number is odd
+    count++;
+    odd = count & 1;
+
+    for (count >>= 1 ; count ; count--)
+    {
+	dest[0] = PAL16(map0, source[(frac>>FRACBITS)&127]);
+	frac += fracstep;
+	dest[-1] = PAL16(map1, source[(frac>>FRACBITS)&127]);
+	frac += fracstep;
+
+	dest -= 2;
+    }
+
+    if (odd)
+	dest[0] = PAL16(map0, source[(frac>>FRACBITS)&127]);
+} 
+
+// A column of a wall texture in which some colours are lit by themselves
+// (r_draw.h: -brightmaps): those through the map of full brightness, the
+// rest through the light map of the column. With the dither, each of the
+// two in its two roundings, in the chequerboard of R_DrawColumn16D
+// (without it lightdither is 0 and the two are one).
+HOT_FUNC void R_DrawBrightColumn16 (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+    const byte*		source;
+    const byte*		bright;
+    const uint16_t*	map0;
+    const uint16_t*	map1;
+    const uint16_t*	full0;
+    const uint16_t*	full1;
+    int			odd;
+    unsigned		c;
+ 
+    count = dc_yh - dc_yl; 
+
+    if (UNLIKELY(count < 0)) 
+	return; 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    source = dc_source;
+    bright = dc_brightmap;
+    map0 = lightmaps16 + (dc_colormap - lightbase);
+    map1 = map0 + lightdither;
+    full0 = lightmaps16;
+    full1 = full0 + lightdither;
+
+    if ((dc_x + dc_yl) & 1)
+    {
+	const uint16_t*	swap = map0;
+
+	map0 = map1;
+	map1 = swap;
+	swap = full0;
+	full0 = full1;
+	full1 = swap;
+    }
+
+    count++;
+    odd = count & 1;
+
+    for (count >>= 1 ; count ; count--)
+    {
+	c = source[(frac>>FRACBITS)&127];
+	dest[0] = PAL16(bright[c] ? full0 : map0, c);
+	frac += fracstep;
+	c = source[(frac>>FRACBITS)&127];
+	dest[-1] = PAL16(bright[c] ? full1 : map1, c);
+	frac += fracstep;
+
+	dest -= 2;
+    }
+
+    if (odd)
+    {
+	c = source[(frac>>FRACBITS)&127];
+	dest[0] = PAL16(bright[c] ? full0 : map0, c);
+    }
+} 
+
+// The average of two of the panel's colours, red, green and blue each,
+// without taking them apart
+#define AVG565(a, b)	(((((a) ^ (b)) & 0xF7DE) >> 1) + ((a) & (b)))
+
+// A column of a thing that covers five eighths of what is behind it
+// (r_draw.h: -translucent).
+void R_DrawOverColumn16 (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+    const byte*		source;
+    const uint16_t*	map;
+ 
+    count = dc_yh - dc_yl; 
+
+    if (count < 0) 
+	return; 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    source = dc_source;
+    map = lightmaps16 + (dc_colormap - lightbase);
+
+    do 
+    {
+	const unsigned	fg = PAL16(map, source[(frac>>FRACBITS)&127]) & 0xFFFF;
+	const unsigned	bg = *dest;
+	const unsigned	half = AVG565(fg, bg);
+	const unsigned	most = AVG565(fg, half);	// three quarters
+
+	*dest-- = AVG565(most, half);
+	frac += fracstep;
+	
+    } while (count--); 
+} 
+
+// A column of a thing that glows: its colour added to what is behind it,
+// red, green and blue each up to the panel's most. (Red and blue in one
+// word and green in another, so that what runs over shows as a bit above
+// each and does not run into the next.)
+void R_DrawAddColumn16 (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+    const byte*		source;
+    const uint16_t*	map;
+ 
+    count = dc_yh - dc_yl; 
+
+    if (count < 0) 
+	return; 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    source = dc_source;
+    map = lightmaps16 + (dc_colormap - lightbase);
+
+    do 
+    {
+	const unsigned	fg = PAL16(map, source[(frac>>FRACBITS)&127]) & 0xFFFF;
+	const unsigned	bg = *dest;
+	unsigned	rb = (fg & 0xF81F) + (bg & 0xF81F);
+	unsigned	g = (fg & 0x07E0) + (bg & 0x07E0);
+	unsigned	over;
+
+	over = rb & 0x10020;
+	rb |= over - (over >> 5);
+	over = g & 0x0800;
+	g |= over - (over >> 6);
+
+	*dest-- = (rb & 0xF81F) | (g & 0x07E0);
+	frac += fracstep;
+	
+    } while (count--); 
+} 
+
+void R_DrawFuzzColumn16 (void) 
+{ 
+    int			count; 
+    uint16_t*		dest; 
+    const uint16_t*	map;
+
+    // Adjust borders. Low... 
+    if (!dc_yl) 
+	dc_yl = 1;
+
+    // .. and high.
+    if (dc_yh == viewheight-1) 
+	dc_yh = viewheight - 2; 
+		 
+    count = dc_yh - dc_yl; 
+
+    // Zero length.
+    if (count < 0) 
+	return; 
+
+#ifdef RANGECHECK 
+    if ((unsigned)dc_x >= SCREENWIDTH
+	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
+    {
+	I_Error ("R_DrawFuzzColumn16: %i to %i at %i",
+		 dc_yl, dc_yh, dc_x);
+    }
+#endif
+    
+    dest = DIRECT_AT(dc_x, dc_yl);
+    map = lightmaps16 + 6*256;
+
+    if (r_truelight)
+    {
+	// The picture is not made of the palette's colours: the
+	// neighbour's colour itself, at light map 6's 26/32, which is an
+	// eighth and a sixteenth less of red, green and blue.
+	do 
+	{
+	    const unsigned	c = dest[fuzzoffset16[fuzzpos]];
+
+	    *dest = c - ((c >> 3) & 0x18E3) - ((c >> 4) & 0x0861);
+
+	    if (++fuzzpos == FUZZTABLE) 
+		fuzzpos = 0;
+	
+	    dest--;
+	} while (count--); 
+
+	return;
+    }
+
+    do 
+    {
+	// the neighbour's colour, back to its palette entry, through
+	// light map 6 as ever
+	*dest = PAL16(map, direct_index[dest[fuzzoffset16[fuzzpos]]]);
+
+	// Clamp table lookup index.
+	if (++fuzzpos == FUZZTABLE) 
+	    fuzzpos = 0;
+	
+	dest--;
+    } while (count--); 
+} 
+
+void R_DrawTranslatedColumn16 (void) 
+{ 
+    const byte*		source;
+    const uint16_t*	map;
+    const byte*		translation;
+    int			count; 
+    uint16_t*		dest; 
+    fixed_t		frac;
+    fixed_t		fracstep;	 
+ 
+    count = dc_yh - dc_yl; 
+    if (count < 0) 
+	return; 
+				 
+#ifdef RANGECHECK 
+    if ((unsigned)dc_x >= SCREENWIDTH
+	|| dc_yl < 0
+	|| dc_yh >= SCREENHEIGHT)
+    {
+	I_Error ( "R_DrawTranslatedColumn16: %i to %i at %i",
+		  dc_yl, dc_yh, dc_x);
+    }
+#endif 
+
+    dest = DIRECT_AT(dc_x, dc_yl);
+
+    fracstep = dc_iscale; 
+    frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+    source = dc_source;
+    map = lightmaps16 + (dc_colormap - lightbase);
+    translation = dc_translation;
+
+    do 
+    {
+	*dest-- = PAL16(map, translation[source[frac>>FRACBITS]]);
+	frac += fracstep; 
+    } while (count--); 
+} 
+
+
+//
 // R_DrawSpan 
 // With DOOM style restrictions on view orientation,
 //  the floors and ceilings consist of horizontal slices
@@ -724,6 +1279,119 @@ HOT_FUNC void R_DrawSpan (void)
 }
 
 
+
+// R_DrawSpan, into the image: along a row of the screen is from one row
+// of the image to the next.
+HOT_FUNC void R_DrawSpan16 (void) 
+{ 
+    const byte *source;
+    const uint16_t *map;
+    unsigned int position, step;
+    uint16_t *dest;
+    int count;
+    int spot;
+
+#ifdef RANGECHECK
+    if (ds_x2 < ds_x1
+	|| ds_x1<0
+	|| ds_x2>=SCREENWIDTH
+	|| (unsigned)ds_y>SCREENHEIGHT)
+    {
+	I_Error( "R_DrawSpan16: %i to %i at %i",
+		 ds_x1,ds_x2,ds_y);
+    }
+#endif
+
+    position = ((ds_xfrac << 10) & 0xffff0000)
+             | ((ds_yfrac >> 6)  & 0x0000ffff);
+    step = ((ds_xstep << 10) & 0xffff0000)
+         | ((ds_ystep >> 6)  & 0x0000ffff);
+
+    dest = DIRECT_AT(ds_x1, ds_y);
+
+    count = ds_x2 - ds_x1;
+
+    // (through locals: see R_DrawColumn)
+    source = ds_source;
+    map = lightmaps16 + (ds_colormap - lightbase);
+
+    do
+    {
+        spot = SpanSpot(position);
+
+	*dest = PAL16(map, source[spot]);
+	dest += DIRECT_PITCH;
+
+        position += step;
+
+    } while (count--);
+}
+
+// R_DrawSpan16 with the two roundings of the light map in a chequerboard
+// (R_DrawColumn16D): this pixel one, the next along the row the other.
+HOT_FUNC void R_DrawSpan16D (void) 
+{ 
+    const byte *source;
+    const uint16_t *map0;
+    const uint16_t *map1;
+    unsigned int position, step;
+    uint16_t *dest;
+    int count;
+    int odd;
+    int spot;
+
+#ifdef RANGECHECK
+    if (ds_x2 < ds_x1
+	|| ds_x1<0
+	|| ds_x2>=SCREENWIDTH
+	|| (unsigned)ds_y>SCREENHEIGHT)
+    {
+	I_Error( "R_DrawSpan16D: %i to %i at %i",
+		 ds_x1,ds_x2,ds_y);
+    }
+#endif
+
+    position = ((ds_xfrac << 10) & 0xffff0000)
+             | ((ds_yfrac >> 6)  & 0x0000ffff);
+    step = ((ds_xstep << 10) & 0xffff0000)
+         | ((ds_ystep >> 6)  & 0x0000ffff);
+
+    dest = DIRECT_AT(ds_x1, ds_y);
+
+    source = ds_source;
+    map0 = lightmaps16 + (ds_colormap - lightbase);
+    map1 = map0 + lightdither;
+
+    if ((ds_x1 + ds_y) & 1)
+    {
+	const uint16_t*	swap = map0;
+
+	map0 = map1;
+	map1 = swap;
+    }
+
+    count = ds_x2 - ds_x1 + 1;
+    odd = count & 1;
+
+    for (count >>= 1 ; count ; count--)
+    {
+        spot = SpanSpot(position);
+	dest[0] = PAL16(map0, source[spot]);
+        position += step;
+
+        spot = SpanSpot(position);
+	dest[DIRECT_PITCH] = PAL16(map1, source[spot]);
+        position += step;
+
+	dest += 2*DIRECT_PITCH;
+    }
+
+    if (odd)
+    {
+        spot = SpanSpot(position);
+	dest[0] = PAL16(map0, source[spot]);
+    }
+}
 
 // UNUSED.
 // Loop unrolled by 4.

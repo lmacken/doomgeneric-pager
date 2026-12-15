@@ -55,6 +55,11 @@ extern int		firstflat;
 extern int*		flattranslation;	
 extern int*		texturetranslation;	
 
+// for every texture, which of the palette's colours are lit by themselves
+// in it (r_bmaps.c): a table of 256, or NULL for the many that have none
+extern const byte**	texturebrightmap;
+const byte*	R_BrightmapForTexName (const char *texname);
+
 
 // Sprite....
 extern int		firstspritelump;

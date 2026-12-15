@@ -60,4 +60,8 @@ wipe_ScreenWipe
   int		height,
   int		ticks );
 
+// (f_wipe.c)
+int wipe_MeltOffset (int x);
+const byte *wipe_StartPixels (void);
+
 #endif

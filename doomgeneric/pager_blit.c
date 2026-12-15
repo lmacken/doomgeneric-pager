@@ -257,18 +257,7 @@ void PagerBlit_Init(unsigned int w, unsigned int h)
 // Average of two RGB565 pixels, per channel, without unpacking.
 #define AVG565(a, b) ((uint16_t) ((((a) ^ (b)) & 0xF7DE) >> 1) + ((a) & (b)))
 
-// PAL16(p, i): colour i of palette p. On the Pager's 24KEc this is the
-// DSP extension's indexed load (lhx), which the compiler has for signed
-// halfwords and does not choose by itself for this table: asked for by
-// name, a pixel of the blitters below is four instructions (load the
-// byte, double it, lhx, store) where plain indexing compiles to five. lhx
-// sign-extends, and only the low 16 bits are stored. Any other compiler
-// gets the plain expression.
-#ifdef __mips_dsp
-#define PAL16(p, i) ((uint16_t) __builtin_mips_lhx((void *) (p), (int) (i) << 1))
-#else
-#define PAL16(p, i) ((p)[i])
-#endif
+// (PAL16(p, i), colour i of palette p: pager_blit.h)
 
 // The game buffer is exactly the panel: nothing to scale, only the quarter
 // turn. Panel row y is game column y read bottom to top, so walk up that
@@ -385,10 +374,47 @@ static HOT_FUNC void blit_smooth(const byte *src, uint16_t *dst,
     }
 }
 
+// The image the game is drawing this frame into itself, if it is
+static uint16_t *direct_dst;
+
+boolean PagerBlit_Direct(uint16_t *dst)
+{
+    direct_dst = NULL;
+
+    if (dst == NULL || dither || !stretch.native
+        || stretch.rows != panelh || stretch.offset != 0)
+        return false;
+
+    direct_dst = dst;
+    return true;
+}
+
+void PagerBlit_Convert(const byte *src, uint16_t *dst)
+{
+    // (only ever asked for where PagerBlit_Direct said yes: the native
+    // layout, the whole panel)
+    blit_native(src, dst);
+}
+
 void PagerBlit_Draw(const byte *src, uint16_t *dst, boolean title,
                     unsigned int *band0, unsigned int *band1)
 {
     const layout_t *l = &stretch;
+
+    if (direct_dst != NULL)
+    {
+        // the game has drawn this one: the whole panel, as it is
+        boolean drawn = direct_dst == dst;
+
+        direct_dst = NULL;
+
+        if (drawn)
+        {
+            *band0 = 0;
+            *band1 = panelh;
+            return;
+        }
+    }
 
     if (UNLIKELY(title) && have_aspect)
     {

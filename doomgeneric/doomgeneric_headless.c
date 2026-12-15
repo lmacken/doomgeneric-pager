@@ -550,6 +550,11 @@ static void note_progress(void)
 	}
 }
 
+uint16_t *DG_DirectFrame(void)
+{
+	return PagerBlit_Direct(panel) ? panel : NULL;
+}
+
 void DG_DrawFrame(void)
 {
 	int i;

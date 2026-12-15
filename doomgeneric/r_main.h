@@ -67,12 +67,35 @@ extern int		loopcount;
 // table has to as well to reach the same brightness up close.
 #define MAXLIGHTSCALE		((48*SCREENHEIGHT + ORIGHEIGHT-1) / ORIGHEIGHT)
 #define LIGHTSCALESHIFT		12
-#define MAXLIGHTZ	       128
-#define LIGHTZSHIFT		20
 
-extern lighttable_t*	scalelight[LIGHTLEVELS][MAXLIGHTSCALE];
+// A row of a floor takes its light from its distance, out of a table with
+// an entry for every step of distance. DOOM's steps are 16 map units (128
+// entries). The table here has an entry for every 2 units (1024), and
+// there are two of them (below): DOOM's, each of its entries eight times
+// over, which draws what DOOM draws; and a fine one.
+#define MAXLIGHTZ	      1024
+#define LIGHTZSHIFT		17
+#define LIGHTZ_DOOM	       128
+#define LIGHTZSHIFT_DOOM	20
+
+// Two sets of light tables. DOOM's: 32 light levels, the maps of COLORMAP.
+// Fine (r_draw.h, -truelight): 64 levels, which exist only as colours of
+// the panel, for a frame that is drawn into the panel's image: a wall
+// then changes by a level for every step of its scale where DOOM changes
+// by one for every two, and a floor follows its distance two units at a
+// time. R_RenderPlayerView picks the set for the frame; lightbase is
+// what the entries of that set point into (COLORMAP, or a stand-in with
+// 64 levels that nothing draws from).
+extern lighttable_t*	(*scalelight)[MAXLIGHTSCALE];
 extern lighttable_t*	scalelightfixed[MAXLIGHTSCALE];
-extern lighttable_t*	zlight[LIGHTLEVELS][MAXLIGHTZ];
+extern lighttable_t*	(*zlight)[MAXLIGHTZ];
+extern lighttable_t*	lightbase;
+
+#define FINELEVELS		64
+
+// Light map n of COLORMAP (0-31 the light levels, 32 the invulnerability's)
+// in the set that is in use
+lighttable_t*	R_LightMap (int n);
 
 extern int		extralight;
 extern lighttable_t*	fixedcolormap;

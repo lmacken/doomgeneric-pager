@@ -39,9 +39,11 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 
 #include "doomgeneric.h"
 #include "pager_blit.h"
+#include "r_local.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include <fcntl.h>
 
@@ -351,8 +353,74 @@ void I_ReadScreen (byte* scr)
 #define GFX_RGB565_G(color)			((0x07E0 & color) >> 5)
 #define GFX_RGB565_B(color)			(0x001F & color)
 
+// Colour tuning for the panel. Every colour that is shown comes through
+// here, after DOOM's own gamma correction: the palette (below) and the
+// light maps of a view drawn in the panel's colours (r_draw.c).
+//
+//   -saturation <percent>   100 is as it is; more spreads a colour's red,
+//                           green and blue further from its grey, less
+//                           brings them in (0 is grey)
+//   -panelgamma <percent>   100 is as it is; more lifts the middle of the
+//                           range (a colour at c of 255 becomes
+//                           255 * (c/255) ^ (100/percent)), less lowers it
+//
+// For finding out by eye what a given panel wants: nothing is tuned
+// unless asked for.
+static boolean tune_ready, tune_on;
+static int tune_saturation = 100;
+static byte tune_curve[256];
+
+static void I_TuneInit (void)
+{
+    int gamma = 100;
+    int i, p;
+
+    tune_ready = true;
+
+    p = M_CheckParmWithArgs ("-saturation", 1);
+    if (p)
+	tune_saturation = atoi (myargv[p + 1]);
+    if (tune_saturation < 0) tune_saturation = 0;
+    if (tune_saturation > 300) tune_saturation = 300;
+
+    p = M_CheckParmWithArgs ("-panelgamma", 1);
+    if (p)
+	gamma = atoi (myargv[p + 1]);
+    if (gamma < 30) gamma = 30;
+    if (gamma > 300) gamma = 300;
+
+    for (i = 0; i < 256; i++)
+	tune_curve[i] = gamma == 100 ? i
+	    : (byte) (255.0 * pow (i / 255.0, 100.0 / gamma) + 0.5);
+
+    tune_on = tune_saturation != 100 || gamma != 100;
+    if (tune_on)
+	printf ("I_TuneColour: saturation %d %%, panel gamma %d %%\n",
+		tune_saturation, gamma);
+}
+
+void I_TuneColour (int *r, int *g, int *b)
+{
+    int grey, c;
+
+    if (!tune_ready)
+	I_TuneInit ();
+    if (!tune_on)
+	return;
+
+    grey = (*r * 77 + *g * 150 + *b * 29) >> 8;
+
+    c = grey + (*r - grey) * tune_saturation / 100;
+    *r = tune_curve[c < 0 ? 0 : c > 255 ? 255 : c];
+    c = grey + (*g - grey) * tune_saturation / 100;
+    *g = tune_curve[c < 0 ? 0 : c > 255 ? 255 : c];
+    c = grey + (*b - grey) * tune_saturation / 100;
+    *b = tune_curve[c < 0 ? 0 : c > 255 ? 255 : c];
+}
+
 void I_SetPalette (byte* palette)
 {
+	const byte *first = palette;
 	int i;
 
     /* Performance optimization:
@@ -360,9 +428,11 @@ void I_SetPalette (byte* palette)
      * This eliminates per-pixel color conversion in the render loop. */
 
     for (i=0; i<256; ++i ) {
-        byte r = gammatable[usegamma][*palette++];
-        byte g = gammatable[usegamma][*palette++];
-        byte b = gammatable[usegamma][*palette++];
+        int r = gammatable[usegamma][*palette++];
+        int g = gammatable[usegamma][*palette++];
+        int b = gammatable[usegamma][*palette++];
+
+        I_TuneColour (&r, &g, &b);
         
         colors[i].a = 0;
         colors[i].r = r;
@@ -375,6 +445,9 @@ void I_SetPalette (byte* palette)
         // ...and the (optionally dithered) copies the panel blit reads
         PagerBlit_SetColour(i, r, g, b);
     }
+
+    // ...and the light maps of a view that is drawn in the panel's colours
+    R_DirectPalette(first);
 
 #ifdef CMAP256
 

@@ -562,7 +562,7 @@ void R_DrawPlanes (void)
 	    //  i.e. colormaps[0] is used.
 	    // Because of this hack, sky is not affected
 	    //  by INVUL inverse mapping.
-	    dc_colormap = colormaps;
+	    dc_colormap = lightbase;
 	    dc_texturemid = skytexturemid;
 	    skyangle = r_skymode == SKY_LINEAR ? linearskyangle : xtoviewangle;
 	    for (x=pl->minx ; x <= pl->maxx ; x++)

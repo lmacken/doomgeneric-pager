@@ -36,6 +36,8 @@
 #include "m_misc.h"
 #include "v_video.h"
 #include "w_wad.h"
+#include "pager_blit.h"
+#include "r_local.h"
 #include "z_zone.h"
 
 #include "config.h"
@@ -215,6 +217,53 @@ void V_RestoreLayout(void)
     v_unit = false;
 }
 
+// V_DrawPost for a frame that the game draws into the panel's image
+// (r_draw.h): the same pixels, in the panel's colours, down a column of
+// the screen being backwards along a row of the image.
+
+static void V_DrawPost16(int x, int y, const byte *source, int count)
+{
+    const short *ym = &v_ymap[y];
+    const byte *trans = v_translation;
+    const uint16_t *pal = pager_palette[0];
+    int dx = v_xmap[x];
+    int dx1 = v_xmap[x + 1];
+    int i, n;
+    uint16_t *dest;
+    uint16_t c;
+
+    if (v_unit && dx1 - dx == 1 && ym[count] - ym[0] == count)
+    {
+        dest = DIRECT_AT(dx, ym[0]);
+
+        if (trans)
+        {
+            for (i = 0; i < count; i++)
+                *dest-- = PAL16(pal, trans[source[i]]);
+        }
+        else
+        {
+            for (i = 0; i < count; i++)
+                *dest-- = PAL16(pal, source[i]);
+        }
+
+        return;
+    }
+
+    for ( ; dx < dx1; dx++)
+    {
+        dest = DIRECT_AT(dx, ym[0]);
+
+        for (i = 0; i < count; i++)
+        {
+            c = pal[trans ? trans[source[i]] : source[i]];
+
+            for (n = ym[i + 1] - ym[i]; n > 0; n--)
+                *dest-- = c;
+        }
+    }
+}
+
 // Draw one run of patch pixels. x, y are ORIG coordinates and must already
 // be clipped to the ORIG screen.
 
@@ -227,6 +276,12 @@ static inline void V_DrawPost(int x, int y, const byte *source, int count)
     int i, n;
     byte *dest;
     byte c;
+
+    if (direct_frame != NULL && dest_screen == I_VideoBuffer)
+    {
+        V_DrawPost16(x, y, source, count);
+        return;
+    }
 
     // A shift layout, and no pixel of this run off the buffer: one pixel
     // for each of the patch's, down one column.
@@ -757,6 +812,22 @@ void V_DrawFilledBox(int x, int y, int w, int h, int c)
 {
     uint8_t *buf, *buf1;
     int x1, y1;
+
+    if (direct_frame != NULL)
+    {
+        // into the panel's image (r_draw.h)
+        const uint16_t c16 = pager_palette[0][c];
+
+        for (x1 = 0; x1 < w; ++x1)
+        {
+            uint16_t *d = DIRECT_AT(x + x1, y);
+
+            for (y1 = 0; y1 < h; ++y1)
+                *d-- = c16;
+        }
+
+        return;
+    }
 
     buf = I_VideoBuffer + SCREENWIDTH * y + x;
 

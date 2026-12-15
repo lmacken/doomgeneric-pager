@@ -390,6 +390,9 @@ typedef struct vissprite_s
     lighttable_t*	colormap;
    
     int			mobjflags;
+
+    // drawn see-through (r_draw.h, -translucent): 0, BLEND_OVER, BLEND_ADD
+    int			blend;
     
 } vissprite_t;
 

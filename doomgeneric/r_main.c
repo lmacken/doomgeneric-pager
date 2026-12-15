@@ -42,6 +42,9 @@
 #include "m_argv.h"
 #include "doomstat.h"
 #include "v_video.h"
+#include "w_wad.h"
+#include "z_zone.h"
+#include "deh_main.h"
 
 // PAGER: frame interpolation. The display shows ~26 frames/s but the game
 // ticks at 35 Hz, so drawing whole tics makes motion advance 1 or 2 tics per
@@ -173,9 +176,16 @@ angle_t			xtoviewangle[SCREENWIDTH+1];
 angle_t			linearskyangle[SCREENWIDTH+1];
 r_skymode_t		r_skymode = SKY_LINEAR;
 
-lighttable_t*		scalelight[LIGHTLEVELS][MAXLIGHTSCALE];
+// (r_main.h: [0] DOOM's light tables, [1] the fine ones)
+static lighttable_t*	scalelights[2][LIGHTLEVELS][MAXLIGHTSCALE];
+static lighttable_t*	zlights[2][LIGHTLEVELS][MAXLIGHTZ];
+static lighttable_t*	finebase;
+static boolean		finelight;
+
+lighttable_t*		(*scalelight)[MAXLIGHTSCALE] = scalelights[0];
 lighttable_t*		scalelightfixed[MAXLIGHTSCALE];
-lighttable_t*		zlight[LIGHTLEVELS][MAXLIGHTZ];
+lighttable_t*		(*zlight)[MAXLIGHTZ] = zlights[0];
+lighttable_t*		lightbase;
 
 // bumped light from gun blasts
 int			extralight;			
@@ -706,16 +716,48 @@ void R_InitLightTables (void)
     int		level;
     int		startmap; 	
     int		scale;
+    const int	maps = W_LumpLength (W_GetNumForName (DEH_String("COLORMAP"))) / 256;
+    const int	special = maps > NUMCOLORMAPS ? maps - NUMCOLORMAPS : 0;
+
+    // What the fine tables point into: 64 light levels' worth of maps and
+    // COLORMAP's maps beyond the 32. A frame that uses them is drawn in
+    // the panel's colours, from tables of its own with this layout
+    // (r_draw.c), and never from these bytes; they hold each of DOOM's
+    // maps twice all the same.
+    if (finebase == NULL)
+    {
+	finebase = Z_Malloc ((FINELEVELS + special) * 256, PU_STATIC, NULL);
+
+	for (i=0 ; i<FINELEVELS ; i++)
+	    memcpy (finebase + i*256,
+		    colormaps + (i * NUMCOLORMAPS / FINELEVELS) * 256, 256);
+
+	if (special)
+	    memcpy (finebase + FINELEVELS*256, colormaps + NUMCOLORMAPS*256,
+		    special * 256);
+
+	lightbase = colormaps;
+    }
     
     // Calculate the light levels to use
     //  for each level / distance combination.
-    for (i=0 ; i< LIGHTLEVELS ; i++)
+    // (A distance at a time: what it takes off is the same in every row.
+    // DOOM's table has a step for every 16 units: each eight times here.)
+    for (j=0 ; j<MAXLIGHTZ ; j++)
     {
-	startmap = ((LIGHTLEVELS-1-i)*2)*NUMCOLORMAPS/LIGHTLEVELS;
-	for (j=0 ; j<MAXLIGHTZ ; j++)
+	const int	doom = j >> (LIGHTZSHIFT_DOOM - LIGHTZSHIFT);
+	int		fine;
+
+	scale = FixedDiv ((ORIGWIDTH/2*FRACUNIT), (doom+1)<<LIGHTZSHIFT_DOOM);
+	scale >>= LIGHTSCALESHIFT;
+
+	// the same fall, in half levels and for this entry's own distance
+	fine = (FixedDiv ((ORIGWIDTH/2*FRACUNIT), (j+1)<<LIGHTZSHIFT)
+	        + (1 << (LIGHTSCALESHIFT-1))) >> LIGHTSCALESHIFT;
+
+	for (i=0 ; i< LIGHTLEVELS ; i++)
 	{
-	    scale = FixedDiv ((ORIGWIDTH/2*FRACUNIT), (j+1)<<LIGHTZSHIFT);
-	    scale >>= LIGHTSCALESHIFT;
+	    startmap = ((LIGHTLEVELS-1-i)*2)*NUMCOLORMAPS/LIGHTLEVELS;
 	    level = startmap - scale/DISTMAP;
 	    
 	    if (level < 0)
@@ -724,9 +766,28 @@ void R_InitLightTables (void)
 	    if (level >= NUMCOLORMAPS)
 		level = NUMCOLORMAPS-1;
 
-	    zlight[i][j] = colormaps + level*256;
+	    zlights[0][i][j] = colormaps + level*256;
+
+	    level = startmap*(FINELEVELS/NUMCOLORMAPS) - fine;
+
+	    if (level < 0)
+		level = 0;
+
+	    if (level >= FINELEVELS)
+		level = FINELEVELS-1;
+
+	    zlights[1][i][j] = finebase + level*256;
 	}
     }
+}
+
+lighttable_t* R_LightMap (int n)
+{
+    if (!finelight)
+	return colormaps + n*256;
+
+    return n < NUMCOLORMAPS ? finebase + n*(FINELEVELS/NUMCOLORMAPS)*256
+			    : finebase + (FINELEVELS + n - NUMCOLORMAPS)*256;
 }
 
 
@@ -752,6 +813,42 @@ R_SetViewSize
     setdetail = detail;
 }
 
+
+// What draws the columns and the spans of this frame: into the panel's
+// image when the frame is drawn there (r_draw.h), otherwise into the
+// game's screen, in high or low detail.
+static void R_SetDrawers (void)
+{
+    // light levels that exist only as colours: for a frame drawn in them
+    finelight = direct_frame != NULL && r_truelight && r_lightlevels > NUMCOLORMAPS;
+    scalelight = scalelights[finelight];
+    zlight = zlights[finelight];
+    lightbase = finelight ? finebase : colormaps;
+
+    if (direct_frame != NULL)
+    {
+	const boolean	dither = r_truelight && r_lightdither;
+
+	colfunc = basecolfunc = dither ? R_DrawColumn16D : R_DrawColumn16;
+	fuzzcolfunc = R_DrawFuzzColumn16;
+	transcolfunc = R_DrawTranslatedColumn16;
+	spanfunc = dither ? R_DrawSpan16D : R_DrawSpan16;
+    }
+    else if (!detailshift)
+    {
+	colfunc = basecolfunc = R_DrawColumn;
+	fuzzcolfunc = R_DrawFuzzColumn;
+	transcolfunc = R_DrawTranslatedColumn;
+	spanfunc = R_DrawSpan;
+    }
+    else
+    {
+	colfunc = basecolfunc = R_DrawColumnLow;
+	fuzzcolfunc = R_DrawFuzzColumnLow;
+	transcolfunc = R_DrawTranslatedColumnLow;
+	spanfunc = R_DrawSpanLow;
+    }
+}
 
 //
 // R_ExecuteSetViewSize
@@ -804,20 +901,7 @@ void R_ExecuteSetViewSize (void)
                             / (SCREENWIDTH * ORIGHEIGHT));
     fyreal = projection<<detailshift;
 
-    if (!detailshift)
-    {
-	colfunc = basecolfunc = R_DrawColumn;
-	fuzzcolfunc = R_DrawFuzzColumn;
-	transcolfunc = R_DrawTranslatedColumn;
-	spanfunc = R_DrawSpan;
-    }
-    else
-    {
-	colfunc = basecolfunc = R_DrawColumnLow;
-	fuzzcolfunc = R_DrawFuzzColumnLow;
-	transcolfunc = R_DrawTranslatedColumnLow;
-	spanfunc = R_DrawSpanLow;
-    }
+    R_SetDrawers ();
 
     // sets projectionx
     R_InitTextureMapping ();
@@ -875,7 +959,27 @@ void R_ExecuteSetViewSize (void)
 	    if (level >= NUMCOLORMAPS)
 		level = NUMCOLORMAPS-1;
 
-	    scalelight[i][j] = colormaps + level*256;
+	    scalelights[0][i][j] = colormaps + level*256;
+
+	    // The fine table: DOOM takes a level off for every two steps
+	    // of the scale; a level here is half of one of DOOM's, one for
+	    // every step.
+#if SCREENHEIGHT == ORIGHEIGHT
+	    level = startmap*(FINELEVELS/NUMCOLORMAPS)
+		    - j*SCREENWIDTH/(viewwidth<<detailshift);
+#else
+	    level = startmap*(FINELEVELS/NUMCOLORMAPS)
+	        - (int) (((int64_t) j * ((ORIGWIDTH/2)<<FRACBITS) + fyreal/2)
+	                 / fyreal);
+#endif
+
+	    if (level < 0)
+		level = 0;
+
+	    if (level >= FINELEVELS)
+		level = FINELEVELS-1;
+
+	    scalelights[1][i][j] = finebase + level*256;
 	}
     }
 }
@@ -976,6 +1080,55 @@ void R_Init (void)
 
     R_InitData ();
     printf (".");
+
+    //!
+    // Draw the view of a level straight into the panel's image, 16 bits a
+    // pixel, instead of into the game's 8-bit screen and from there (see
+    // r_draw.h). An experiment: off unless asked for.
+    //
+    r_direct = M_CheckParm ("-direct") > 0;
+
+    //!
+    // With -direct: light levels worked out in the panel's colours instead
+    // of taken from COLORMAP, which holds the nearest of the palette's 256
+    // (r_draw.h). Not the picture DOOM draws.
+    //
+    r_truelight = r_direct && M_CheckParm ("-truelight") > 0;
+
+    //!
+    // @arg <32|64>
+    //
+    // With -truelight: how many light levels there are. 64 (the default)
+    // is twice DOOM's: about what the panel can show, with 32 levels of
+    // red and blue and 64 of green. With them a floor's light follows its
+    // distance in steps of 2 map units instead of DOOM's 16.
+    //
+    r_lightlevels = FINELEVELS;
+    p = M_CheckParmWithArgs ("-lightlevels", 1);
+    if (p && atoi (myargv[p+1]) <= NUMCOLORMAPS)
+	r_lightlevels = NUMCOLORMAPS;
+
+    //!
+    // With -truelight: no dither. The panel has fewer levels of a colour
+    // than a picture needs to fade evenly; unless this is given, every
+    // other pixel is rounded the other way, in a chequerboard.
+    //
+    r_lightdither = r_truelight && !M_CheckParm ("-nolightdither");
+
+    //!
+    // With -direct: fireballs, plasma, smoke, teleport fog and explosions
+    // are drawn see-through (r_draw.h).
+    //
+    r_translucent = r_direct && M_CheckParm ("-translucent") > 0;
+
+    //!
+    // With -direct: what is lit by itself in a wall texture stays bright
+    // in a dark room (r_draw.h, r_bmaps.c).
+    //
+    r_brightmaps = r_direct && M_CheckParm ("-brightmaps") > 0;
+
+    R_DirectPalette (NULL);
+
     R_InitPointToAngle ();
     printf (".");
     R_InitTables ();
@@ -1072,9 +1225,7 @@ void R_SetupFrame (player_t* player)
 	
     if (player->fixedcolormap)
     {
-	fixedcolormap =
-	    colormaps
-	    + player->fixedcolormap*256*sizeof(lighttable_t);
+	fixedcolormap = R_LightMap (player->fixedcolormap);
 	
 	walllights = scalelightfixed;
 
@@ -1095,6 +1246,7 @@ void R_SetupFrame (player_t* player)
 //
 HOT_FUNC void R_RenderPlayerView (player_t* player)
 {	
+    R_SetDrawers ();
     R_SetupFrame (player);
 
     // Clear buffers.

@@ -1138,6 +1138,13 @@ static inline uint16_t rgb32_to_rgb565(uint32_t pixel) {
 	return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 }
 
+// The image the next DG_DrawFrame hands to the panel, for a frame the game
+// draws itself. (renderBuffer changes hands only at the end of
+// DG_DrawFrame, when the presenter takes it.)
+uint16_t *DG_DirectFrame(void) {
+	return fbIs16Bit && PagerBlit_Direct(renderBuffer) ? renderBuffer : NULL;
+}
+
 HOT_FUNC void DG_DrawFrame() {
 
 	if (fbIs16Bit) {

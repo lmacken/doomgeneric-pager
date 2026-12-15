@@ -215,6 +215,31 @@ wipe_doMelt
 
 }
 
+// How far down column x of the screen has slid in the melt that is
+// running: so many rows from the top show the screen that is coming, and
+// below them is the old screen, moved down by as many. The height of the
+// screen when no melt is running. For d_main.c, which shows the old screen
+// from the panel's image when that is where it was drawn (r_draw.h).
+int wipe_MeltOffset (int x)
+{
+    int		v;
+
+    if (!go)
+	return SCREENHEIGHT;
+
+    // (the melt moves the screen's columns in pairs)
+    v = y[x >> 1];
+
+    return v < 0 ? 0 : v > SCREENHEIGHT ? SCREENHEIGHT : v;
+}
+
+// The screen a wipe starts from, as wipe_StartScreen took it: until the
+// first wipe_ScreenWipe, which turns it on its side.
+const byte *wipe_StartPixels (void)
+{
+    return wipe_scr_start;
+}
+
 int
 wipe_exitMelt
 ( int	width,

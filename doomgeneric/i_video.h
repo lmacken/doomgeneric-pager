@@ -177,6 +177,11 @@ extern int mouse_threshold;
 extern int vanilla_keyboard_mapping;
 extern boolean screensaver_mode;
 extern int usegamma;
+
+// Colour tuning for the panel, after DOOM's own gamma: -saturation and
+// -panelgamma (i_video.c). Changes r, g and b (0-255) in place; nothing
+// unless one of the two options was given.
+void I_TuneColour (int *r, int *g, int *b);
 extern byte *I_VideoBuffer;
 
 extern int screen_width;

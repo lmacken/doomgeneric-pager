@@ -139,6 +139,7 @@ int		lastspritelump;
 int		numspritelumps;
 
 int		numtextures;
+const byte**	texturebrightmap;
 texture_t**	textures;
 texture_t**     textures_hashtable;
 
@@ -624,6 +625,14 @@ void R_InitTextures (void)
     
     for (i=0 ; i<numtextures ; i++)
 	texturetranslation[i] = i;
+
+    // ... and which textures have colours that are lit by themselves
+    texturebrightmap = Z_Malloc ((numtextures+1)*sizeof(*texturebrightmap), PU_STATIC, 0);
+
+    for (i=0 ; i<numtextures ; i++)
+	texturebrightmap[i] = R_BrightmapForTexName (textures[i]->name);
+
+    texturebrightmap[numtextures] = NULL;
 
     GenerateTextureHashTable();
 }

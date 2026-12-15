@@ -70,6 +70,8 @@
 
 #include "p_setup.h"
 #include "r_local.h"
+#include "doomgeneric.h"
+#include "pager_blit.h"
 #include "statdump.h"
 
 #include "d_main.h"
@@ -183,6 +185,14 @@ void D_Display (void)
     boolean			done;
     boolean			wipe;
     boolean			redrawsbar;
+    // The panel image the frame before was shown from, if it was shown
+    // from one (r_draw.h); the two pictures a wipe goes between, as such
+    // images, and whether this frame's wipe is made of them.
+    static  uint16_t*		lastimage = NULL;
+    static  uint16_t*		wipeimage[2];
+    static  boolean		directsaid = false;
+    boolean			wipe16 = false;
+    boolean			wipefrom8 = false;
 
     if (nodrawers)
     	return;                    // for comparative timing / profiling
@@ -209,10 +219,60 @@ void D_Display (void)
     if (gamestate != wipegamestate)
 		{
 		wipe = true;
+		// With -direct, what is on the panel was drawn into its image,
+		// not into the game's screen, and the level that comes will be
+		// as well; the wipe moves the game's screen about. So the wipe
+		// is made of two images: the picture that is going, kept here,
+		// and the one that is coming, drawn below. f_wipe.c still does
+		// its melting (on a screen that is not shown), and tells how
+		// far each column has got.
+		if (r_direct && DG_DirectFrame () != NULL)
+		{
+			const size_t	size = SCREENWIDTH * SCREENHEIGHT * sizeof(**wipeimage);
+
+			wipe16 = true;
+			if (wipeimage[0] == NULL)
+			{
+				wipeimage[0] = Z_Malloc (size, PU_STATIC, NULL);
+				wipeimage[1] = Z_Malloc (size, PU_STATIC, NULL);
+			}
+			// (a picture that was drawn the old way is taken from
+			// the wipe's own copy, below, once this frame's palette
+			// is set: that is the palette it will be shown in)
+			wipefrom8 = lastimage == NULL;
+			if (!wipefrom8)
+				memcpy (wipeimage[0], lastimage, size);
+		}
 		wipe_StartScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
     }
     else
     	wipe = false;
+
+    // This frame straight into the panel's image (-direct, r_draw.h)? A
+    // frame of a level whose view fills the screen, in high detail, if
+    // the display can take one. Not the automap, and not a frame that is
+    // wiped in: those are made of the game's screen.
+    direct_frame = NULL;
+    if (r_direct && gamestate == GS_LEVEL && gametic && !automapactive
+	&& viewwidth == SCREENWIDTH && viewheight == SCREENHEIGHT)
+    {
+		// (a frame that is wiped in is drawn into the image the wipe
+		// ends on)
+		if (!wipe)
+			direct_frame = DG_DirectFrame ();
+		else if (wipe16)
+			direct_frame = wipeimage[1];
+    }
+    if (!wipe)
+		lastimage = direct_frame;
+
+    if (direct_frame != NULL && !directsaid)
+    {
+		// (once, for whoever reads the log: asked for is not yet done)
+		directsaid = true;
+		printf ("D_Display: the view is drawn straight into the panel's image%s\n",
+		        r_truelight ? ", light levels in true colour" : "");
+    }
 
     // Gameplay fills the screen; title, intermission and finale art keeps
     // its shape between black bars. Those screens repaint themselves every
@@ -339,6 +399,16 @@ void D_Display (void)
     }
     
     // wipe update
+    if (wipe16)
+    {
+	// the picture that is coming, if it was drawn the old way, and the
+	// one that is going
+	if (direct_frame == NULL)
+	    PagerBlit_Convert (I_VideoBuffer, wipeimage[1]);
+	if (wipefrom8)
+	    PagerBlit_Convert (wipe_StartPixels (), wipeimage[0]);
+	direct_frame = NULL;
+    }
     wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
 
     wipestart = I_GetTime () - 1;
@@ -356,8 +426,36 @@ void D_Display (void)
 	done = wipe_ScreenWipe(wipe_Melt
 			       , 0, 0, SCREENWIDTH, SCREENHEIGHT, tics);
 	I_UpdateNoBlit ();
+
+	// The frame of the wipe out of the two images: in every column of
+	// the screen so many rows of the coming picture from the top, and
+	// below them the going one, moved down by as many. (A column of the
+	// screen is a row of the image, the bottom of the screen first.)
+	// The menu then draws there as well.
+	if (wipe16 && (direct_frame = DG_DirectFrame ()) != NULL)
+	{
+	    int	x;
+
+	    for (x=0 ; x<SCREENWIDTH ; x++)
+	    {
+		uint16_t*	row = direct_frame + x*DIRECT_PITCH;
+		const int	gone = wipe_MeltOffset (x);
+
+		if (gone > 0)
+		    memcpy (row + DIRECT_PITCH - gone,
+			    wipeimage[1] + x*DIRECT_PITCH + DIRECT_PITCH - gone,
+			    gone * sizeof(*row));
+		if (gone < DIRECT_PITCH)
+		    memcpy (row, wipeimage[0] + x*DIRECT_PITCH + gone,
+			    (DIRECT_PITCH - gone) * sizeof(*row));
+	    }
+
+	    lastimage = direct_frame;
+	}
+
 	M_Drawer ();                            // menu is drawn even on top of wipes
 	I_FinishUpdate ();                      // page flip or blit buffer
+	direct_frame = NULL;
     } while (!done);
 }
 

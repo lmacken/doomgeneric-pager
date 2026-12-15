@@ -37,6 +37,9 @@ void doomgeneric_Tick();
 //Implement below functions for your platform
 void DG_Init();
 void DG_DrawFrame();
+// The panel image the next DG_DrawFrame shows, for the game to draw the
+// frame into itself (pager_blit.h: PagerBlit_Direct), or NULL.
+uint16_t *DG_DirectFrame(void);
 void DG_SleepMs(uint32_t ms);
 uint32_t DG_GetTicksMs();
 int DG_GetKey(int* pressed, unsigned char* key);
