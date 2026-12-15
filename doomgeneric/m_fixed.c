@@ -35,7 +35,15 @@ FixedMul
 ( fixed_t	a,
   fixed_t	b )
 {
+#ifdef __mips_dsp
+    // The Pager's 24KEc has the DSP extension: the product goes to one of
+    // its accumulators and the 32 bits wanted are taken out of the middle
+    // of it, two instructions where the plain expression compiles to six
+    // (multiply, fetch the two halves, shift each, join them).
+    return __builtin_mips_extr_w (__builtin_mips_mult (a, b), FRACBITS);
+#else
     return ((int64_t) a * (int64_t) b) >> FRACBITS;
+#endif
 }
 
 //

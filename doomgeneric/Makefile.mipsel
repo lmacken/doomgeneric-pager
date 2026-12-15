@@ -107,6 +107,12 @@ CFLAGS+=-ffast-math -funroll-loops -fomit-frame-pointer
 CFLAGS+=--param max-unroll-times=16 --param max-unrolled-insns=400
 CFLAGS+=--param max-average-unrolled-insns=160
 CFLAGS+=-finline-functions
+# Globals that lie next to each other are reached from one address held in
+# a register (a "section anchor") instead of each from an address of its
+# own, which on MIPS is an instruction (lui) for every one of them every
+# time. The drawing functions read a dozen globals a call. 3% fewer
+# instructions a frame and 12 KB less code, measured under emulation.
+CFLAGS+=-fsection-anchors
 endif
 
 # LTO: ON by default (10% smaller binary, 17% fewer wasted NOPs)

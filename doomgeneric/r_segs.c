@@ -206,6 +206,14 @@ void R_RenderSegLoop (void)
     fixed_t		texturecolumn;
     int			top;
     int			bottom;
+    boolean		needscale = false;
+
+// what a wall column is stepped by down the screen, worked out once for
+// the column, when the first of its tiers is drawn
+#define WALLSCALE() \
+    do { if (needscale) { \
+	     dc_iscale = 0xffffffffu / (unsigned)rw_scale; needscale = false; \
+	 } } while (0)
 
     for ( ; rw_x < rw_stopx ; rw_x++)
     {
@@ -269,7 +277,10 @@ void R_RenderSegLoop (void)
 
 	    dc_colormap = walllights[index];
 	    dc_x = rw_x;
-	    dc_iscale = 0xffffffffu / (unsigned)rw_scale;
+	    // (dc_iscale, a division, when a tier of this column is drawn:
+	    // more than half of all columns are hidden behind nearer walls,
+	    // and the processor's divider takes its time)
+	    needscale = true;
 	}
         else
         {
@@ -282,11 +293,15 @@ void R_RenderSegLoop (void)
 	if (midtexture)
 	{
 	    // single sided line
-	    dc_yl = yl;
-	    dc_yh = yh;
-	    dc_texturemid = rw_midtexturemid;
-	    dc_source = R_GetColumn(midtexture,texturecolumn);
-	    colfunc ();
+	    if (yh >= yl)
+	    {
+		WALLSCALE();
+		dc_yl = yl;
+		dc_yh = yh;
+		dc_texturemid = rw_midtexturemid;
+		dc_source = R_GetColumn(midtexture,texturecolumn);
+		colfunc ();
+	    }
 	    ceilingclip[rw_x] = viewheight;
 	    floorclip[rw_x] = -1;
 	}
@@ -304,6 +319,7 @@ void R_RenderSegLoop (void)
 
 		if (mid >= yl)
 		{
+		    WALLSCALE();
 		    dc_yl = yl;
 		    dc_yh = mid;
 		    dc_texturemid = rw_toptexturemid;
@@ -333,6 +349,7 @@ void R_RenderSegLoop (void)
 		
 		if (mid <= yh)
 		{
+		    WALLSCALE();
 		    dc_yl = mid;
 		    dc_yh = yh;
 		    dc_texturemid = rw_bottomtexturemid;
