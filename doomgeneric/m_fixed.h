@@ -39,7 +39,7 @@ typedef int fixed_t;
 // This eliminates function call overhead on 165+ call sites in hot paths
 // (rendering, collision, AI).
 //
-// Source: FastDoom, GZDoom optimization techniques
+// The expressions are DOOM's own (m_fixed.c); inline, as FastDoom has them.
 // Expected gain: 5-10% in hot code paths
 //
 // Compile with: -DINLINE_FIXED_MATH

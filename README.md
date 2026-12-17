@@ -1,3 +1,19 @@
+# DOOM for the WiFi Pineapple Pager: the engine
+
+This is a modified version of [doomgeneric](https://github.com/ozkl/doomgeneric), changed since January 2026 to run on the Hak5 WiFi Pineapple Pager. Every change is in this repository's history. The payload, the build script, the tests and the documentation are in [doom-pager](https://github.com/lmacken/doom-pager).
+
+It contains code from:
+
+- [id Software's DOOM](https://github.com/id-Software/DOOM)
+- [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), by Simon Howard and its contributors, with the OPL emulator of [DOSBox](https://www.dosbox.com/)
+- [doomgeneric](https://github.com/ozkl/doomgeneric), by ozkl, and its Linux console backend, by Techflash
+- [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom), by Fabian Greffrath and its contributors, with the frame interpolation by Lexi Mayfield (LexiMax) and brightmap tables adapted from [Doom Retro](https://github.com/bradharding/doomretro), by Brad Harding
+- [Woof](https://github.com/fabiangreffrath/woof), by Roman Fomin, Fabian Greffrath and its contributors, after PrBoom+um by Christoph Oelckers
+
+The [credits](https://github.com/lmacken/doom-pager/blob/main/CHANGELOG.md#credits) say what was taken from each. The source files keep their authors' notices. All of it is free software under the [GNU GPL, version 2](LICENSE).
+
+What follows is doomgeneric's own README.
+
 # doomgeneric
 The purpose of doomgeneric is to make porting Doom easier.
 Of course Doom is already portable but with doomgeneric it is possible with just a few functions.

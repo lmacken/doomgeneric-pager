@@ -9,6 +9,19 @@
 // - RP2040-doom (embedded rendering)
 // - embeddedDOOM (memory reduction)
 // - Our own benchmarking (see perf/PROMPT.md)
+//
+// Copyright(C) 2026 Luke Macken
+//
+// This program is free software; you can redistribute it and/or
+// modify it under the terms of the GNU General Public License
+// as published by the Free Software Foundation; either version 2
+// of the License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
 
 #ifndef PAGER_OPTIMIZATIONS_H
 #define PAGER_OPTIMIZATIONS_H
@@ -19,7 +32,7 @@
 
 // INLINE_FIXED_MATH: Inline FixedMul/FixedDiv
 // Eliminates function call overhead on 165+ call sites
-// Source: FastDoom, GZDoom
+// The expressions are DOOM's own (m_fixed.c); inline, as FastDoom has them
 // Expected gain: 5-10% in hot paths
 #ifdef INLINE_FIXED_MATH
 #define USE_INLINE_FIXED 1

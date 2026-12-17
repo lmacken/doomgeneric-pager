@@ -1,6 +1,11 @@
 //doomgeneric for a bare Linux VirtualTerminal
 // Copyright (C) 2025 Techflash
 // Based on doomgeneric_sdl.c
+// Changed for the WiFi Pineapple Pager in 2026: the panel, the buttons, the
+// frame thread, the picture drawn straight into the panel's image
+//
+// Part of doomgeneric, which is distributed under the GNU General Public
+// License, version 2: see the file LICENSE.
 
 #include "doomkeys.h"
 #include "m_argv.h"

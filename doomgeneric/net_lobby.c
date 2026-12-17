@@ -1,5 +1,15 @@
 //
-// Copyright(C) 2026 WiFi Pineapple Pager port
+// Copyright(C) 2026 Luke Macken
+//
+// This program is free software; you can redistribute it and/or
+// modify it under the terms of the GNU General Public License
+// as published by the Free Software Foundation; either version 2
+// of the License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
 //
 // Simple lobby screen for multiplayer waiting room
 //
@@ -17,6 +27,9 @@
 
 // Embedded 8x8 font (basic ASCII 32-127)
 // Simple monospace bitmap font for lobby text
+// The letters are those of the PC's 8x8 text font (IBM, code page 437), most
+// of them dot for dot. Other copies of it, such as font8x8 by Daniel Hepper
+// and Marcel Sondaar, are published as public domain
 static const unsigned char font8x8[][8] = {
     // Space (32)
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
