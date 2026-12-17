@@ -495,11 +495,14 @@ void D_StartNetGame(net_gamesettings_t *settings,
         extern int fastparm;
         extern int respawnparm;
         extern int timelimit;
+        extern int deathmatch;
         
         // Fill in settings to send to server
         settings->ticdup = 1;
         settings->extratics = 1;
-        settings->deathmatch = 1;  // Deathmatch mode
+        // -altdeath (2: what is picked up comes back) or -deathmatch (1);
+        // with neither, the lobby's games are deathmatch all the same
+        settings->deathmatch = deathmatch ? deathmatch : 1;
         settings->episode = startepisode;
         settings->map = startmap;
         settings->skill = startskill;
