@@ -129,6 +129,7 @@ boolean			menuactive;
 
 extern boolean		sendpause;
 char			savegamestrings[10][SAVESTRINGSIZE];
+static char		autosavestring[SAVESTRINGSIZE];
 
 char	endstring[160];
 
@@ -202,6 +203,7 @@ void M_Sound(int choice);
 
 void M_FinishReadThis(int choice);
 void M_LoadSelect(int choice);
+void M_LoadAutosave(int choice);
 void M_SaveSelect(int choice);
 void M_ReadSaveStrings(void);
 void M_QuickSave(void);
@@ -514,7 +516,9 @@ enum
     load4,
     load5,
     load6,
-    load_end
+    load_end,			// the player's own slots end here
+    load_auto = load_end,	// the Load menu has one row more: the autosave
+    load_rows
 } load_e;
 
 menuitem_t LoadMenu[]=
@@ -524,12 +528,13 @@ menuitem_t LoadMenu[]=
     {1,"", M_LoadSelect,'3'},
     {1,"", M_LoadSelect,'4'},
     {1,"", M_LoadSelect,'5'},
-    {1,"", M_LoadSelect,'6'}
+    {1,"", M_LoadSelect,'6'},
+    {1,"", M_LoadAutosave,'7'}
 };
 
 menu_t  LoadDef =
 {
-    load_end,
+    load_rows,
     &MainDef,
     LoadMenu,
     M_DrawLoad,
@@ -586,6 +591,23 @@ void M_ReadSaveStrings(void)
 	fclose(handle);
 	LoadMenu[i].status = 1;
     }
+
+    // Pager extras: the game's own save of the level last entered. Only the
+    // Load menu shows it
+    M_StringCopy(autosavestring, "NO AUTOSAVE", SAVESTRINGSIZE);
+    LoadMenu[load_auto].status = 0;
+    handle = fopen(P_SaveGameFile(AUTOSAVE_SLOT), "rb");
+    if (handle != NULL)
+    {
+	char	description[SAVESTRINGSIZE];
+
+	if (fread(description, 1, SAVESTRINGSIZE, handle) == SAVESTRINGSIZE)
+	{
+	    M_StringCopy(autosavestring, description, SAVESTRINGSIZE);
+	    LoadMenu[load_auto].status = 1;
+	}
+	fclose(handle);
+    }
 }
 
 
@@ -604,6 +626,9 @@ void M_DrawLoad(void)
 	M_DrawSaveLoadBorder(LoadDef.x,LoadDef.y+LINEHEIGHT*i);
 	M_WriteText(LoadDef.x,LoadDef.y+LINEHEIGHT*i,savegamestrings[i]);
     }
+
+    M_DrawSaveLoadBorder(LoadDef.x,LoadDef.y+LINEHEIGHT*load_auto);
+    M_WriteText(LoadDef.x,LoadDef.y+LINEHEIGHT*load_auto,autosavestring);
 }
 
 
@@ -642,6 +667,12 @@ void M_LoadSelect(int choice)
 
     G_LoadGame (name);
     M_ClearMenus ();
+}
+
+// Pager extras: the last row of the Load menu
+void M_LoadAutosave(int choice)
+{
+    M_LoadSelect(AUTOSAVE_SLOT);
 }
 
 //

@@ -45,6 +45,10 @@ void G_LoadGame (char* name);
 
 void G_DoLoadGame (void);
 
+// Pager extras: the slot the game itself saves each level in, doomsav9.dsg.
+// The menus' own slots are 0 to 5.
+#define AUTOSAVE_SLOT	9
+
 // Called by M_Responder.
 void G_SaveGame (int slot, char* description);
 

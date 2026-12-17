@@ -681,8 +681,6 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
 //
 // Pager extras: autosave, and where dying goes back to
 //
-#define AUTOSAVE_SLOT	9		// doomsav9.dsg: the menu shows 0-5
-
 static boolean	autosave_pending;	// a level has just been set up
 static char	lastsave[256];		// the last save made or loaded in
 					// this level, if any
@@ -691,8 +689,10 @@ static int	alive_tic;		// the last gametic the player lived
 
 //
 // G_AutoSave
-// Save the level as the player enters it, in a slot of its own. Never in
-// a demo or a net game, and never fatal: G_DoSaveGame stops the game when
+// Save the level as the player enters it, in AUTOSAVE_SLOT, which the Save
+// menu does not have: the player's own saves are never written over. The
+// Load menu has it in a row of its own, to go on with after quitting. Never
+// in a demo or a net game, and never fatal: G_DoSaveGame stops the game when
 // it cannot open its file, which a convenience must not.
 //
 static void G_AutoSave (void)
@@ -715,7 +715,12 @@ static void G_AutoSave (void)
     fclose (probe);
 
     savegameslot = AUTOSAVE_SLOT;
-    M_snprintf (savedescription, sizeof (savedescription), "AUTOSAVE");
+    if (gamemode == commercial)
+	M_snprintf (savedescription, sizeof (savedescription),
+		    "AUTOSAVE MAP%02d", gamemap);
+    else
+	M_snprintf (savedescription, sizeof (savedescription),
+		    "AUTOSAVE E%dM%d", gameepisode, gamemap);
     vanilla_savegame_limit = 0;		// this engine loads what it writes
     G_DoSaveGame ();
     vanilla_savegame_limit = limit;
